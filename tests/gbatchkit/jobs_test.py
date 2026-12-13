@@ -940,8 +940,19 @@ def test_assign_task_files_rejects_wrong_count_for_named():
         assign_task_files(_two_runnable_job(), "/d", runnable_tasks={"only": t})
 
 
+def test_assign_task_files_named_count_error_includes_name():
+    from gbatchkit.jobs import assign_task_files
+
+    two = [{"a": 1}, {"a": 2}]
+    three = two + [{"a": 3}]
+    with pytest.raises(ValueError, match=r"runnable 1 \('predict'\)"):
+        assign_task_files(
+            _two_runnable_job(), "/d", runnable_tasks={"pre": two, "predict": three}
+        )
+
+
 def test_assign_task_files_duplicate_names_rejected():
-    from gbatchkit.jobs import _TASK_NAME_PATTERN, assign_task_files
+    from gbatchkit.jobs import assign_task_files
 
     # A dict can't hold duplicate keys, so exercise the check with a Mapping
     # that yields repeated keys.

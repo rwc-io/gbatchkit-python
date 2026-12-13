@@ -38,8 +38,8 @@ def _resolve_credentials(credentials=None, project=None):
         try:
             creds, creds_project = google.auth.default(scopes=BATCH_SCOPES)
         except google.auth.exceptions.DefaultCredentialsError as err:
-            # Keep going: with an explicit project, client libraries may still
-            # find credentials on their own. Remember the error in case we can't.
+            # Keep going if a project was given (matches the previous behaviour; the client
+            # library will retry ADC itself). Otherwise we report this error below.
             adc_error = err
             creds, creds_project = None, None
     elif isinstance(credentials, dict):
@@ -60,17 +60,16 @@ def _resolve_credentials(credentials=None, project=None):
 
     resolved = project or creds_project
     if not resolved:
-        message = (
+        if adc_error is not None:
+            raise ValueError(
+                f"Could not determine project: Application Default Credentials lookup failed "
+                f"({adc_error}). Run `gcloud auth application-default login`, or pass "
+                "credentials= (and project=) explicitly."
+            ) from adc_error
+        raise ValueError(
             "Could not determine project. Pass project= explicitly, or supply "
             "credentials that carry one."
         )
-        if adc_error is not None:
-            raise ValueError(
-                f"{message} Application Default Credentials lookup failed "
-                f"({adc_error}); run `gcloud auth application-default login` "
-                "or pass project=."
-            ) from adc_error
-        raise ValueError(message)
     return creds, resolved
 
 
@@ -112,7 +111,7 @@ def submit_job(
 
 _TASK_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
 
-TaskFiles = List[Tuple[str, List[Union[dict, TaskArgsType]]]]
+TaskFiles = List[Tuple[str, list]]
 
 
 def assign_task_files(
@@ -177,6 +176,8 @@ def assign_task_files(
             task_lists = list(runnable_tasks)
             filenames = [f"runnable_{i}_tasks.json" for i in range(len(task_lists))]
 
+        task_names = names if isinstance(runnable_tasks, Mapping) else None
+
         if len(task_lists) != num_runnables:
             raise ValueError(
                 f"Need tasks for each of {num_runnables} runnables, got {len(task_lists)}"
@@ -184,8 +185,9 @@ def assign_task_files(
 
         for i, runnable_task_list in enumerate(task_lists):
             if len(runnable_task_list) != num_tasks:
+                label = f" ({task_names[i]!r})" if task_names else ""
                 raise ValueError(
-                    f"Need {num_tasks} tasks for runnable {i}, got {len(runnable_task_list)}"
+                    f"Need {num_tasks} tasks for runnable {i}{label}, got {len(runnable_task_list)}"
                 )
 
         task_files = []
