@@ -938,6 +938,16 @@ def test_assign_task_files_named_rejects_unnamed_runnables():
         )
 
 
+def test_assign_task_files_named_rejects_mixed_named_and_unnamed_runnables():
+    from gbatchkit.jobs import assign_task_files
+
+    job = _two_runnable_job()
+    job["taskGroups"][0]["taskSpec"]["runnables"][0]["displayName"] = "preprocess"
+    t = [{"a": 1}, {"a": 2}]
+    with pytest.raises(ValueError, match="Every runnable must have a displayName"):
+        assign_task_files(job, "/d", runnable_tasks={"preprocess": t, "predict": t})
+
+
 def test_assign_task_files_named_rejects_mismatched_keys():
     from gbatchkit.jobs import assign_task_files
 
@@ -977,11 +987,26 @@ def test_assign_task_files_rejects_unsafe_names(bad):
         )
 
 
+def test_assign_task_files_rejects_unsafe_runnable_display_name():
+    from gbatchkit.jobs import assign_task_files
+
+    t = [{"a": 1}, {"a": 2}]
+    with pytest.raises(ValueError, match="Invalid task file name 'a/b'"):
+        assign_task_files(
+            _two_runnable_job(names=("a/b", "ok")),
+            "/d",
+            runnable_tasks={"preprocess": t, "ok": t},
+        )
+
+
 def test_assign_task_files_rejects_wrong_count_for_named():
     from gbatchkit.jobs import assign_task_files
 
     t = [{"a": 1}, {"a": 2}]
-    with pytest.raises(ValueError, match="Need tasks for each"):
+    with pytest.raises(
+        ValueError,
+        match=r"must match runnable displayNames \(missing=\['preprocess', 'predict'\], unexpected=\['only'\]\)",
+    ):
         assign_task_files(
             _two_runnable_job(names=("preprocess", "predict")),
             "/d",
@@ -1088,6 +1113,21 @@ def test_create_standard_job_named_runnables_and_proto_serialization():
         "preprocess",
         "predict",
     ]
+
+
+def test_create_standard_job_list_with_display_name():
+    r = ContainerRunnable(
+        image_uri="img1", entrypoint="py", commands=["a.py"], display_name="preprocess"
+    )
+    job = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(machine_type="n1-standard-1"),
+        task_count=1,
+        runnables=[r],
+    )
+    runnable_dict = job["taskGroups"][0]["taskSpec"]["runnables"][0]
+    assert runnable_dict["displayName"] == "preprocess"
+    assert "display_name" not in runnable_dict["container"]
 
 
 def test_create_standard_job_mismatched_runnable_display_name_raises():

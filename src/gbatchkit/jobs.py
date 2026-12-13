@@ -179,21 +179,20 @@ def assign_task_files(
             if len(set(names)) != len(names):
                 raise ValueError("Task file names must be unique")
 
-            runnable_names = [
-                r.get("displayName") or r.get("display_name") for r in runnables
-            ]
+            runnable_names = [r.get("displayName") for r in runnables]
             if any(not n or not isinstance(n, str) for n in runnable_names):
                 raise ValueError(
                     "Every runnable must have a displayName when runnable_tasks is a mapping "
                     "(or pass a list of task lists for positional matching)"
                 )
+            for r_name in runnable_names:
+                if not _TASK_NAME_PATTERN.fullmatch(r_name) or not r_name.strip("."):
+                    raise ValueError(
+                        f"Invalid task file name {r_name!r}: only letters, digits, "
+                        "'_', '.' and '-' are allowed, and name cannot consist only of '.'"
+                    )
             if len(set(runnable_names)) != len(runnable_names):
                 raise ValueError("Runnable displayName values must be unique")
-
-            if len(names) != num_runnables:
-                raise ValueError(
-                    f"Need tasks for each of {num_runnables} runnables, got {len(names)}"
-                )
 
             if set(names) != set(runnable_names):
                 missing = [n for n in runnable_names if n not in runnable_tasks]
