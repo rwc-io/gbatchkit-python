@@ -853,11 +853,15 @@ def test_concurrent_calls_thread_safety(mock_batch_client_cls):
 # --- assign_task_files / write_task_files / naming / auth errors ---
 
 
-def _two_runnable_job(task_count=2):
+def _two_runnable_job(task_count=2, names=None):
+    runnables = [{"container": {}}, {"container": {}}]
+    if names is not None:
+        for r, name in zip(runnables, names):
+            r["displayName"] = name
     return {
         "taskGroups": [
             {
-                "taskSpec": {"runnables": [{"container": {}}, {"container": {}}]},
+                "taskSpec": {"runnables": runnables},
                 "taskCount": task_count,
             }
         ]
@@ -906,13 +910,14 @@ def test_assign_task_files_runnable_tasks_does_no_io(mock_open, mock_write):
 
 
 @patch("gbatchkit.jobs.write_tasks")
-def test_assign_task_files_named(mock_write):
+def test_assign_task_files_named_matches_regardless_of_key_order(mock_write):
     from gbatchkit.jobs import assign_task_files
 
-    job = _two_runnable_job()
+    job = _two_runnable_job(names=("preprocess", "predict.v2-x"))
     t0, t1 = [{"a": 1}, {"a": 2}], [{"b": 1}, {"b": 2}]
+    # Pass mapping keys in reverse order to verify matching is by displayName, not position.
     result = assign_task_files(
-        job, "/d", runnable_tasks={"preprocess": t0, "predict.v2-x": t1}
+        job, "/d", runnable_tasks={"predict.v2-x": t1, "preprocess": t0}
     )
 
     assert result == [
@@ -923,6 +928,40 @@ def test_assign_task_files_named(mock_write):
     mock_write.assert_not_called()
 
 
+def test_assign_task_files_named_rejects_unnamed_runnables():
+    from gbatchkit.jobs import assign_task_files
+
+    t = [{"a": 1}, {"a": 2}]
+    with pytest.raises(ValueError, match="displayName"):
+        assign_task_files(
+            _two_runnable_job(), "/d", runnable_tasks={"preprocess": t, "predict": t}
+        )
+
+
+def test_assign_task_files_named_rejects_mismatched_keys():
+    from gbatchkit.jobs import assign_task_files
+
+    t = [{"a": 1}, {"a": 2}]
+    with pytest.raises(ValueError, match="must match runnable displayNames"):
+        assign_task_files(
+            _two_runnable_job(names=("preprocess", "predict")),
+            "/d",
+            runnable_tasks={"preprocess": t, "wrong": t},
+        )
+
+
+def test_assign_task_files_named_rejects_duplicate_runnable_display_names():
+    from gbatchkit.jobs import assign_task_files
+
+    t = [{"a": 1}, {"a": 2}]
+    with pytest.raises(ValueError, match="Runnable displayName values must be unique"):
+        assign_task_files(
+            _two_runnable_job(names=("dup", "dup")),
+            "/d",
+            runnable_tasks={"dup": t, "other": t},
+        )
+
+
 @pytest.mark.parametrize(
     "bad", ["a/b", "../x", "", ".", "..", "...", "has space", "a\\b", "é"]
 )
@@ -931,7 +970,11 @@ def test_assign_task_files_rejects_unsafe_names(bad):
 
     t = [{"a": 1}, {"a": 2}]
     with pytest.raises(ValueError, match="Invalid task file name"):
-        assign_task_files(_two_runnable_job(), "/d", runnable_tasks={bad: t, "ok": t})
+        assign_task_files(
+            _two_runnable_job(names=(bad, "ok")),
+            "/d",
+            runnable_tasks={bad: t, "ok": t},
+        )
 
 
 def test_assign_task_files_rejects_wrong_count_for_named():
@@ -939,7 +982,11 @@ def test_assign_task_files_rejects_wrong_count_for_named():
 
     t = [{"a": 1}, {"a": 2}]
     with pytest.raises(ValueError, match="Need tasks for each"):
-        assign_task_files(_two_runnable_job(), "/d", runnable_tasks={"only": t})
+        assign_task_files(
+            _two_runnable_job(names=("preprocess", "predict")),
+            "/d",
+            runnable_tasks={"only": t},
+        )
 
 
 def test_assign_task_files_named_count_error_includes_name():
@@ -949,7 +996,9 @@ def test_assign_task_files_named_count_error_includes_name():
     three = two + [{"a": 3}]
     with pytest.raises(ValueError, match=r"runnable 1 \('predict'\)"):
         assign_task_files(
-            _two_runnable_job(), "/d", runnable_tasks={"pre": two, "predict": three}
+            _two_runnable_job(names=("pre", "predict")),
+            "/d",
+            runnable_tasks={"pre": two, "predict": three},
         )
 
 
@@ -982,7 +1031,9 @@ def test_assign_task_files_duplicate_names_rejected():
     t = [{"a": 1}, {"a": 2}]
     with pytest.raises(ValueError, match="unique"):
         assign_task_files(
-            _two_runnable_job(), "/d", runnable_tasks=Dupes([("x", t), ("x", t)])
+            _two_runnable_job(names=("x", "y")),
+            "/d",
+            runnable_tasks=Dupes([("x", t), ("x", t)]),
         )
 
 
@@ -1001,11 +1052,11 @@ def test_write_task_files_passes_credentials(mock_write):
 
 @patch("smart_open.open")
 def test_prepare_multitask_job_named_runnable_tasks(mock_open):
-    job = _two_runnable_job()
+    job = _two_runnable_job(names=("preprocess", "predict"))
     prepare_multitask_job(
         job,
         "/d",
-        runnable_tasks={"preprocess": [{"a": 1}, {"a": 2}], "predict": [{"b": 1}, {"b": 2}]},
+        runnable_tasks={"predict": [{"b": 1}, {"b": 2}], "preprocess": [{"a": 1}, {"a": 2}]},
     )
     assert [c.args for c in mock_open.call_args_list] == [
         ("/d/preprocess_tasks.json", "w"),
@@ -1015,6 +1066,41 @@ def test_prepare_multitask_job_named_runnable_tasks(mock_open):
         "/d/preprocess_tasks.json",
         "/d/predict_tasks.json",
     ]
+
+
+def test_create_standard_job_named_runnables_and_proto_serialization():
+    r1 = ContainerRunnable(image_uri="img1", entrypoint="py", commands=["a.py"])
+    r2 = ContainerRunnable(image_uri="img2", entrypoint="py", commands=["b.py"])
+    job = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(machine_type="n1-standard-1"),
+        task_count=1,
+        runnables={"preprocess": r1, "predict": r2},
+    )
+    assert r1.display_name is None  # original model not mutated
+    runnables = job["taskGroups"][0]["taskSpec"]["runnables"]
+    assert [r["displayName"] for r in runnables] == ["preprocess", "predict"]
+    assert "display_name" not in runnables[0]["container"]
+
+    # Verify GCP Batch proto accepts the serialized job with displayName
+    proto_job = batch_v1.Job.from_json(json.dumps(job))
+    assert [r.display_name for r in proto_job.task_groups[0].task_spec.runnables] == [
+        "preprocess",
+        "predict",
+    ]
+
+
+def test_create_standard_job_mismatched_runnable_display_name_raises():
+    r = ContainerRunnable(
+        image_uri="img1", entrypoint="py", commands=["a.py"], display_name="other"
+    )
+    with pytest.raises(ValueError, match="does not match key"):
+        create_standard_job(
+            region="us-central1",
+            compute_config=ComputeConfig(machine_type="n1-standard-1"),
+            task_count=1,
+            runnables={"preprocess": r},
+        )
 
 
 @patch("smart_open.open")
