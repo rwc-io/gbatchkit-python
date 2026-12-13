@@ -848,3 +848,195 @@ def test_concurrent_calls_thread_safety(mock_batch_client_cls):
     assert len(creds_seen) == 2
     assert "test-sa@project-a.iam.gserviceaccount.com" in creds_seen
     assert "test-sa@project-b.iam.gserviceaccount.com" in creds_seen
+
+
+# --- assign_task_files / write_task_files / naming / auth errors ---
+
+
+def _two_runnable_job(task_count=2):
+    return {
+        "taskGroups": [
+            {
+                "taskSpec": {"runnables": [{"container": {}}, {"container": {}}]},
+                "taskCount": task_count,
+            }
+        ]
+    }
+
+
+def _runnable_paths(job):
+    return [
+        r["environment"]["variables"]["GBATCHKIT_ARGS_PATH"]
+        for r in job["taskGroups"][0]["taskSpec"]["runnables"]
+    ]
+
+
+@patch("gbatchkit.jobs.write_tasks")
+@patch("smart_open.open")
+def test_assign_task_files_shared_tasks_does_no_io(mock_open, mock_write):
+    from gbatchkit.jobs import assign_task_files
+
+    job = _two_runnable_job()
+    tasks = [{"a": 1}, {"a": 2}]
+    result = assign_task_files(job, "/d", tasks=tasks)
+
+    assert result == [("/d/tasks.json", tasks)]
+    env = job["taskGroups"][0]["taskSpec"]["environment"]["variables"]
+    assert env["GBATCHKIT_ARGS_PATH"] == "/d/tasks.json"
+    mock_write.assert_not_called()
+    mock_open.assert_not_called()
+
+
+@patch("gbatchkit.jobs.write_tasks")
+@patch("smart_open.open")
+def test_assign_task_files_runnable_tasks_does_no_io(mock_open, mock_write):
+    from gbatchkit.jobs import assign_task_files
+
+    job = _two_runnable_job()
+    t0, t1 = [{"a": 1}, {"a": 2}], [{"b": 1}, {"b": 2}]
+    result = assign_task_files(job, "/d", runnable_tasks=[t0, t1])
+
+    assert result == [
+        ("/d/runnable_0_tasks.json", t0),
+        ("/d/runnable_1_tasks.json", t1),
+    ]
+    assert _runnable_paths(job) == [p for p, _ in result]
+    mock_write.assert_not_called()
+    mock_open.assert_not_called()
+
+
+@patch("gbatchkit.jobs.write_tasks")
+def test_assign_task_files_named(mock_write):
+    from gbatchkit.jobs import assign_task_files
+
+    job = _two_runnable_job()
+    t0, t1 = [{"a": 1}, {"a": 2}], [{"b": 1}, {"b": 2}]
+    result = assign_task_files(
+        job, "/d", runnable_tasks={"preprocess": t0, "predict.v2-x": t1}
+    )
+
+    assert result == [
+        ("/d/preprocess_tasks.json", t0),
+        ("/d/predict.v2-x_tasks.json", t1),
+    ]
+    assert _runnable_paths(job) == [p for p, _ in result]
+    mock_write.assert_not_called()
+
+
+@pytest.mark.parametrize("bad", ["a/b", "../x", "", "has space", "a\\b", "é"])
+def test_assign_task_files_rejects_unsafe_names(bad):
+    from gbatchkit.jobs import assign_task_files
+
+    t = [{"a": 1}, {"a": 2}]
+    with pytest.raises(ValueError, match="Invalid task file name"):
+        assign_task_files(_two_runnable_job(), "/d", runnable_tasks={bad: t, "ok": t})
+
+
+def test_assign_task_files_rejects_wrong_count_for_named():
+    from gbatchkit.jobs import assign_task_files
+
+    t = [{"a": 1}, {"a": 2}]
+    with pytest.raises(ValueError, match="Need tasks for each"):
+        assign_task_files(_two_runnable_job(), "/d", runnable_tasks={"only": t})
+
+
+def test_assign_task_files_duplicate_names_rejected():
+    from gbatchkit.jobs import _TASK_NAME_PATTERN, assign_task_files
+
+    # A dict can't hold duplicate keys, so exercise the check with a Mapping
+    # that yields repeated keys.
+    from collections.abc import Mapping
+
+    class Dupes(Mapping):
+        def __init__(self, items):
+            self._items = items
+
+        def __iter__(self):
+            return (k for k, _ in self._items)
+
+        def __len__(self):
+            return len(self._items)
+
+        def __getitem__(self, key):
+            return next(v for k, v in self._items if k == key)
+
+        def keys(self):
+            return [k for k, _ in self._items]
+
+        def values(self):
+            return [v for _, v in self._items]
+
+    t = [{"a": 1}, {"a": 2}]
+    with pytest.raises(ValueError, match="unique"):
+        assign_task_files(
+            _two_runnable_job(), "/d", runnable_tasks=Dupes([("x", t), ("x", t)])
+        )
+
+
+@patch("gbatchkit.jobs.write_tasks")
+def test_write_task_files_passes_credentials(mock_write):
+    from gbatchkit.jobs import write_task_files
+
+    write_task_files(
+        [("/d/a.json", [1]), ("/d/b.json", [2])], credentials="c", project="p"
+    )
+    assert mock_write.call_args_list == [
+        (([1], "/d/a.json"), {"credentials": "c", "project": "p"}),
+        (([2], "/d/b.json"), {"credentials": "c", "project": "p"}),
+    ]
+
+
+@patch("smart_open.open")
+def test_prepare_multitask_job_named_runnable_tasks(mock_open):
+    job = _two_runnable_job()
+    prepare_multitask_job(
+        job,
+        "/d",
+        runnable_tasks={"preprocess": [{"a": 1}, {"a": 2}], "predict": [{"b": 1}, {"b": 2}]},
+    )
+    assert [c.args for c in mock_open.call_args_list] == [
+        ("/d/preprocess_tasks.json", "w"),
+        ("/d/predict_tasks.json", "w"),
+    ]
+    assert _runnable_paths(job) == [
+        "/d/preprocess_tasks.json",
+        "/d/predict_tasks.json",
+    ]
+
+
+@patch("smart_open.open")
+def test_prepare_multitask_job_unnamed_files_unchanged(mock_open):
+    job = _two_runnable_job()
+    t = [{"a": 1}, {"a": 2}]
+    prepare_multitask_job(job, "/d", runnable_tasks=[t, t])
+    assert [c.args for c in mock_open.call_args_list] == [
+        ("/d/runnable_0_tasks.json", "w"),
+        ("/d/runnable_1_tasks.json", "w"),
+    ]
+
+
+def test_resolve_credentials_adc_failure_chains_error():
+    from google.auth.exceptions import DefaultCredentialsError
+    from gbatchkit.jobs import _resolve_credentials
+
+    err = DefaultCredentialsError("no adc here")
+    with patch("google.auth.default", side_effect=err):
+        with pytest.raises(ValueError, match="application-default login") as exc:
+            _resolve_credentials()
+    assert exc.value.__cause__ is err
+
+
+def test_resolve_credentials_adc_failure_with_project_does_not_raise():
+    from google.auth.exceptions import DefaultCredentialsError
+    from gbatchkit.jobs import _resolve_credentials
+
+    with patch("google.auth.default", side_effect=DefaultCredentialsError("x")):
+        assert _resolve_credentials(project="p") == (None, "p")
+
+
+def test_resolve_credentials_other_adc_errors_propagate():
+    from gbatchkit.jobs import _resolve_credentials
+
+    with patch("google.auth.default", side_effect=RuntimeError("boom")):
+        with pytest.raises(RuntimeError):
+            _resolve_credentials(project="p")

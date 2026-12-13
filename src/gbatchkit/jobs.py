@@ -1,12 +1,14 @@
 import json
 import math
 import posixpath
+import re
 import warnings
 from collections.abc import Mapping
 from pathlib import PurePosixPath
-from typing import List, Optional, TypeVar, Union
+from typing import List, Optional, Tuple, TypeVar, Union
 
 import google.auth
+import google.auth.exceptions
 from google.cloud import batch_v1, batch_v1alpha, storage
 import smart_open
 
@@ -31,10 +33,14 @@ def _resolve_credentials(credentials=None, project=None):
     `credentials` may be a Credentials object, a parsed credentials JSON dict,
     or None for Application Default Credentials.
     """
+    adc_error = None
     if credentials is None:
         try:
             creds, creds_project = google.auth.default(scopes=BATCH_SCOPES)
-        except Exception:
+        except google.auth.exceptions.DefaultCredentialsError as err:
+            # Keep going: with an explicit project, client libraries may still
+            # find credentials on their own. Remember the error in case we can't.
+            adc_error = err
             creds, creds_project = None, None
     elif isinstance(credentials, dict):
         with warnings.catch_warnings():
@@ -54,10 +60,17 @@ def _resolve_credentials(credentials=None, project=None):
 
     resolved = project or creds_project
     if not resolved:
-        raise ValueError(
+        message = (
             "Could not determine project. Pass project= explicitly, or supply "
             "credentials that carry one."
         )
+        if adc_error is not None:
+            raise ValueError(
+                f"{message} Application Default Credentials lookup failed "
+                f"({adc_error}); run `gcloud auth application-default login` "
+                "or pass project=."
+            ) from adc_error
+        raise ValueError(message)
     return creds, resolved
 
 
@@ -97,34 +110,44 @@ def submit_job(
     return client.create_job(request=request)
 
 
-def prepare_multitask_job(
+_TASK_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
+
+TaskFiles = List[Tuple[str, List[Union[dict, TaskArgsType]]]]
+
+
+def assign_task_files(
     job: dict,
     working_directory: str,
     tasks: List[Union[dict, TaskArgsType]] = None,
-    runnable_tasks: List[List[Union[dict, TaskArgsType]]] = None,
-    credentials: Optional[Union[google.auth.credentials.Credentials, dict]] = None,
-    project: Optional[str] = None,
-):
+    runnable_tasks: Union[
+        List[List[Union[dict, TaskArgsType]]],
+        Mapping[str, List[Union[dict, TaskArgsType]]],
+    ] = None,
+) -> TaskFiles:
     """
-    Prepare a multitask job by assigning tasks, or per-runnable tasks to the job,
-    configuring the necessary environment variables, and serializing the tasks
-    to JSON files.
+    Assign task files to a multitask job, without writing anything. This is
+    the pure half of `prepare_multitask_job`: it validates the inputs, sets
+    `GBATCHKIT_ARGS_PATH` on each runnable (or on the job), and returns the
+    files that still need to be written with `write_task_files`. No I/O is done.
 
-    :param dict job: The job being prepared.
+    :param dict job: The job being prepared. It is modified in place.
     :param str working_directory: The directory where JSON tasks will be stored.
     :param tasks: Tasks, shared by all runnables. This is mutually exclusive
         with `runnable_tasks`.
     :type tasks: list[Union[dict, TaskArgsType]], optional
-    :param runnable_tasks: A list of tasks per runnable. Must have a task
-        list for each runnable. This is mutually exclusive with `tasks`.
-    :type runnable_tasks: list[list[Union[dict, TaskArgsType]]], optional
-    :param credentials: Credentials object or parsed JSON dict for Google Auth.
-    :param str project: GCP project ID.
-    :return: None
+    :param runnable_tasks: Tasks per runnable, matched to runnables by position.
+        Either a list of task lists (files are named `runnable_{i}_tasks.json`),
+        or a mapping of name to task list in runnable order (files are named
+        `{name}_tasks.json`). Names may only contain `[A-Za-z0-9_.-]` and must
+        be unique. This is mutually exclusive with `tasks`.
+    :type runnable_tasks: Union[list[list], dict[str, list]], optional
+    :return: A list of `(path, tasks)` pairs to write.
+    :rtype: list[tuple[str, list]]
     :raises ValueError: If both `tasks` and `runnable_tasks` are specified, if the number
         of `runnable_tasks` does not match the number of runnables in the job, if the
         number of tasks in any `runnable_tasks` does not match the required task count,
-        or if no tasks or runnable tasks are provided.
+        if a name is not a safe file name or is duplicated, or if no tasks or
+        runnable tasks are provided.
     :raises ValueError: If there are no runnables provided in the job definition.
     """
     if tasks and runnable_tasks:
@@ -138,40 +161,105 @@ def prepare_multitask_job(
     num_tasks = job["taskGroups"][0]["taskCount"]
 
     if runnable_tasks:
-        if len(runnable_tasks) != num_runnables:
+        if isinstance(runnable_tasks, Mapping):
+            names = list(runnable_tasks.keys())
+            task_lists = list(runnable_tasks.values())
+            for name in names:
+                if not isinstance(name, str) or not _TASK_NAME_PATTERN.fullmatch(name):
+                    raise ValueError(
+                        f"Invalid task file name {name!r}: only letters, digits, "
+                        "'_', '.' and '-' are allowed"
+                    )
+            if len(set(names)) != len(names):
+                raise ValueError("Task file names must be unique")
+            filenames = [f"{name}_tasks.json" for name in names]
+        else:
+            task_lists = list(runnable_tasks)
+            filenames = [f"runnable_{i}_tasks.json" for i in range(len(task_lists))]
+
+        if len(task_lists) != num_runnables:
             raise ValueError(
-                f"Need tasks for each of {num_runnables} runnables, got {len(runnable_tasks)}"
+                f"Need tasks for each of {num_runnables} runnables, got {len(task_lists)}"
             )
 
-        for i, (runnable, tasks) in enumerate(zip(runnables, runnable_tasks)):
-            if len(tasks) != num_tasks:
+        for i, runnable_task_list in enumerate(task_lists):
+            if len(runnable_task_list) != num_tasks:
                 raise ValueError(
-                    f"Need {num_tasks} tasks for runnable {i}, got {len(tasks)}"
+                    f"Need {num_tasks} tasks for runnable {i}, got {len(runnable_task_list)}"
                 )
-            runnable_tasks_path = f"{working_directory}/runnable_{i}_tasks.json"
-            set_runnable_environment_variable(
-                runnable, "GBATCHKIT_ARGS_PATH", runnable_tasks_path
-            )
-            write_tasks(
-                tasks,
-                runnable_tasks_path,
-                credentials=credentials,
-                project=project,
-            )
-    elif tasks:
+
+        task_files = []
+        for runnable, filename, runnable_task_list in zip(
+            runnables, filenames, task_lists
+        ):
+            path = f"{working_directory}/{filename}"
+            set_runnable_environment_variable(runnable, "GBATCHKIT_ARGS_PATH", path)
+            task_files.append((path, runnable_task_list))
+        return task_files
+
+    if tasks:
         if len(tasks) != num_tasks:
             raise ValueError(f"Need {num_tasks} tasks, got {len(tasks)}")
 
-        runnable_tasks_path = f"{working_directory}/tasks.json"
-        set_job_environment_variable(job, "GBATCHKIT_ARGS_PATH", runnable_tasks_path)
-        write_tasks(
-            tasks,
-            runnable_tasks_path,
-            credentials=credentials,
-            project=project,
-        )
-    else:
-        raise ValueError("Need to specify either tasks or runnable_tasks")
+        path = f"{working_directory}/tasks.json"
+        set_job_environment_variable(job, "GBATCHKIT_ARGS_PATH", path)
+        return [(path, tasks)]
+
+    raise ValueError("Need to specify either tasks or runnable_tasks")
+
+
+def write_task_files(
+    task_files: TaskFiles,
+    credentials: Optional[Union[google.auth.credentials.Credentials, dict]] = None,
+    project: Optional[str] = None,
+) -> None:
+    """
+    Write the task files returned by `assign_task_files`, using `write_tasks`.
+
+    :param task_files: `(path, tasks)` pairs, as returned by `assign_task_files`.
+    :param credentials: Credentials object or parsed JSON dict for Google Auth.
+    :param str project: GCP project ID.
+    :return: None
+    """
+    for path, file_tasks in task_files:
+        write_tasks(file_tasks, path, credentials=credentials, project=project)
+
+
+def prepare_multitask_job(
+    job: dict,
+    working_directory: str,
+    tasks: List[Union[dict, TaskArgsType]] = None,
+    runnable_tasks: Union[
+        List[List[Union[dict, TaskArgsType]]],
+        Mapping[str, List[Union[dict, TaskArgsType]]],
+    ] = None,
+    credentials: Optional[Union[google.auth.credentials.Credentials, dict]] = None,
+    project: Optional[str] = None,
+):
+    """
+    Prepare a multitask job by assigning tasks, or per-runnable tasks to the job,
+    configuring the necessary environment variables, and serializing the tasks
+    to JSON files. Equivalent to `assign_task_files` followed by `write_task_files`;
+    use those directly to keep the job build free of I/O.
+
+    :param dict job: The job being prepared.
+    :param str working_directory: The directory where JSON tasks will be stored.
+    :param tasks: Tasks, shared by all runnables. This is mutually exclusive
+        with `runnable_tasks`.
+    :type tasks: list[Union[dict, TaskArgsType]], optional
+    :param runnable_tasks: A list of tasks per runnable, or a mapping of name to
+        tasks per runnable (files are then named `{name}_tasks.json`). Must have a
+        task list for each runnable. This is mutually exclusive with `tasks`.
+    :type runnable_tasks: Union[list[list], dict[str, list]], optional
+    :param credentials: Credentials object or parsed JSON dict for Google Auth.
+    :param str project: GCP project ID.
+    :return: None
+    :raises ValueError: See `assign_task_files`.
+    """
+    task_files = assign_task_files(
+        job, working_directory, tasks=tasks, runnable_tasks=runnable_tasks
+    )
+    write_task_files(task_files, credentials=credentials, project=project)
 
 
 def write_tasks(

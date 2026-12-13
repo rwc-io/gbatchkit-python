@@ -64,11 +64,32 @@ Key features:
     submit_job(job, "my_unique_job_id", region)
     ```
 
+## Build the job first, upload task files at submit time
+
+`prepare_multitask_job` sets the environment variables on the job *and* writes the task files. To keep building the job free of I/O, use the two halves separately:
+
+```python
+# Pure: validates, sets GBATCHKIT_ARGS_PATH, returns [(path, tasks), ...]. Writes nothing.
+task_files = assign_task_files(
+    job,
+    "gs://a-bucket/a-directory/jobs",
+    # Optional names give files like preprocess_tasks.json (matched to runnables by position).
+    # A plain list of lists gives runnable_0_tasks.json, runnable_1_tasks.json, ...
+    runnable_tasks={"preprocess": preprocess_tasks, "predict": predict_tasks},
+)
+
+# Later, just before submitting:
+write_task_files(task_files)
+submit_job(job, "my_unique_job_id", region)
+```
+
+Names may contain only `[A-Za-z0-9_.-]` and must be unique. `prepare_multitask_job` is `assign_task_files` followed by `write_task_files`.
+
 ## Authentication & In-Memory Credentials
 
 By default, functions in `gbatchkit` fall back to Application Default Credentials (ADC).
 
-For environments where credentials are held in memory (such as web servers handling per-session credentials), you can pass an explicit `credentials` argument to `submit_job`, `prepare_multitask_job`, `write_tasks`, or `get_task_arguments`.
+For environments where credentials are held in memory (such as web servers handling per-session credentials), you can pass an explicit `credentials` argument to `submit_job`, `prepare_multitask_job`, `write_task_files`, `write_tasks`, or `get_task_arguments`.
 
 The `credentials` parameter accepts either a `google.auth.credentials.Credentials` object or a raw parsed JSON dictionary (e.g. from a service account key file).
 
