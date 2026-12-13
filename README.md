@@ -73,7 +73,7 @@ Key features:
 task_files = assign_task_files(
     job,
     "gs://a-bucket/a-directory/jobs",
-    # Optional names give files like preprocess_tasks.json (matched to runnables by position).
+    # Optional names give files like preprocess_tasks.json, predict_tasks.json.
     # A plain list of lists gives runnable_0_tasks.json, runnable_1_tasks.json, ...
     runnable_tasks={"preprocess": preprocess_tasks, "predict": predict_tasks},
 )
@@ -83,7 +83,9 @@ write_task_files(task_files)
 submit_job(job, "my_unique_job_id", region)
 ```
 
-Names may contain only `[A-Za-z0-9_.-]` and must be unique. `prepare_multitask_job` is `assign_task_files` followed by `write_task_files`.
+> **Key order matters for named files:** `runnable_tasks` keys are matched to the job's runnables **by position (insertion order)**, not by any name on the runnable. If the mapping's keys are in the wrong order, the wrong task file will be assigned to the wrong runnable with no error.
+
+Names may contain only `[A-Za-z0-9_.-]` (cannot consist only of `.`) and must be unique. `prepare_multitask_job` is `assign_task_files` followed by `write_task_files`.
 
 ## Authentication & In-Memory Credentials
 

@@ -923,7 +923,9 @@ def test_assign_task_files_named(mock_write):
     mock_write.assert_not_called()
 
 
-@pytest.mark.parametrize("bad", ["a/b", "../x", "", "has space", "a\\b", "é"])
+@pytest.mark.parametrize(
+    "bad", ["a/b", "../x", "", ".", "..", "...", "has space", "a\\b", "é"]
+)
 def test_assign_task_files_rejects_unsafe_names(bad):
     from gbatchkit.jobs import assign_task_files
 

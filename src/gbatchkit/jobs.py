@@ -137,8 +137,9 @@ def assign_task_files(
     :param runnable_tasks: Tasks per runnable, matched to runnables by position.
         Either a list of task lists (files are named `runnable_{i}_tasks.json`),
         or a mapping of name to task list in runnable order (files are named
-        `{name}_tasks.json`). Names may only contain `[A-Za-z0-9_.-]` and must
-        be unique. This is mutually exclusive with `tasks`.
+        `{name}_tasks.json`). Names may only contain `[A-Za-z0-9_.-]`, cannot
+        consist only of `.`, and must be unique. This is mutually exclusive
+        with `tasks`.
     :type runnable_tasks: Union[list[list], dict[str, list]], optional
     :return: A list of `(path, tasks)` pairs to write.
     :rtype: list[tuple[str, list]]
@@ -164,10 +165,14 @@ def assign_task_files(
             names = list(runnable_tasks.keys())
             task_lists = list(runnable_tasks.values())
             for name in names:
-                if not isinstance(name, str) or not _TASK_NAME_PATTERN.fullmatch(name):
+                if (
+                    not isinstance(name, str)
+                    or not _TASK_NAME_PATTERN.fullmatch(name)
+                    or not name.strip(".")
+                ):
                     raise ValueError(
                         f"Invalid task file name {name!r}: only letters, digits, "
-                        "'_', '.' and '-' are allowed"
+                        "'_', '.' and '-' are allowed, and name cannot consist only of '.'"
                     )
             if len(set(names)) != len(names):
                 raise ValueError("Task file names must be unique")
@@ -250,8 +255,9 @@ def prepare_multitask_job(
         with `runnable_tasks`.
     :type tasks: list[Union[dict, TaskArgsType]], optional
     :param runnable_tasks: A list of tasks per runnable, or a mapping of name to
-        tasks per runnable (files are then named `{name}_tasks.json`). Must have a
-        task list for each runnable. This is mutually exclusive with `tasks`.
+        tasks per runnable in runnable order (matched by position; files are
+        then named `{name}_tasks.json`). Must have a task list for each
+        runnable. This is mutually exclusive with `tasks`.
     :type runnable_tasks: Union[list[list], dict[str, list]], optional
     :param credentials: Credentials object or parsed JSON dict for Google Auth.
     :param str project: GCP project ID.
