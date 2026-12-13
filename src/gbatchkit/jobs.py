@@ -114,6 +114,18 @@ _TASK_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
 TaskFiles = List[Tuple[str, list]]
 
 
+def _validate_task_file_name(name: object, label: str = "task file name") -> None:
+    if (
+        not isinstance(name, str)
+        or not _TASK_NAME_PATTERN.fullmatch(name)
+        or not name.strip(".")
+    ):
+        raise ValueError(
+            f"Invalid {label} {name!r}: only letters, digits, "
+            "'_', '.' and '-' are allowed, and name cannot consist only of '.'"
+        )
+
+
 def assign_task_files(
     job: dict,
     working_directory: str,
@@ -167,15 +179,7 @@ def assign_task_files(
         if isinstance(runnable_tasks, Mapping):
             names = list(runnable_tasks.keys())
             for name in names:
-                if (
-                    not isinstance(name, str)
-                    or not _TASK_NAME_PATTERN.fullmatch(name)
-                    or not name.strip(".")
-                ):
-                    raise ValueError(
-                        f"Invalid task file name {name!r}: only letters, digits, "
-                        "'_', '.' and '-' are allowed, and name cannot consist only of '.'"
-                    )
+                _validate_task_file_name(name, label="task file name")
             if len(set(names)) != len(names):
                 raise ValueError("Task file names must be unique")
 
@@ -186,11 +190,7 @@ def assign_task_files(
                     "(or pass a list of task lists for positional matching)"
                 )
             for r_name in runnable_names:
-                if not _TASK_NAME_PATTERN.fullmatch(r_name) or not r_name.strip("."):
-                    raise ValueError(
-                        f"Invalid task file name {r_name!r}: only letters, digits, "
-                        "'_', '.' and '-' are allowed, and name cannot consist only of '.'"
-                    )
+                _validate_task_file_name(r_name, label="runnable displayName")
             if len(set(runnable_names)) != len(runnable_names):
                 raise ValueError("Runnable displayName values must be unique")
 

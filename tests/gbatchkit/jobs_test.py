@@ -991,7 +991,7 @@ def test_assign_task_files_rejects_unsafe_runnable_display_name():
     from gbatchkit.jobs import assign_task_files
 
     t = [{"a": 1}, {"a": 2}]
-    with pytest.raises(ValueError, match="Invalid task file name 'a/b'"):
+    with pytest.raises(ValueError, match="Invalid runnable displayName 'a/b'"):
         assign_task_files(
             _two_runnable_job(names=("a/b", "ok")),
             "/d",
@@ -999,7 +999,7 @@ def test_assign_task_files_rejects_unsafe_runnable_display_name():
         )
 
 
-def test_assign_task_files_rejects_wrong_count_for_named():
+def test_assign_task_files_named_rejects_too_few_keys():
     from gbatchkit.jobs import assign_task_files
 
     t = [{"a": 1}, {"a": 2}]
