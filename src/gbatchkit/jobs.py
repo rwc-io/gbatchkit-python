@@ -114,6 +114,18 @@ _TASK_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
 TaskFiles = List[Tuple[str, list]]
 
 
+def _validate_task_file_name(name: object, label: str = "task file name") -> None:
+    if (
+        not isinstance(name, str)
+        or not _TASK_NAME_PATTERN.fullmatch(name)
+        or not name.strip(".")
+    ):
+        raise ValueError(
+            f"Invalid {label} {name!r}: only letters, digits, "
+            "'_', '.' and '-' are allowed, and name cannot consist only of '.'"
+        )
+
+
 def assign_task_files(
     job: dict,
     working_directory: str,
@@ -134,19 +146,23 @@ def assign_task_files(
     :param tasks: Tasks, shared by all runnables. This is mutually exclusive
         with `runnable_tasks`.
     :type tasks: list[Union[dict, TaskArgsType]], optional
-    :param runnable_tasks: Tasks per runnable, matched to runnables by position.
-        Either a list of task lists (files are named `runnable_{i}_tasks.json`),
-        or a mapping of name to task list in runnable order (files are named
-        `{name}_tasks.json`). Names may only contain `[A-Za-z0-9_.-]` and must
-        be unique. This is mutually exclusive with `tasks`.
+    :param runnable_tasks: Tasks per runnable. Either a list of task lists
+        matched to runnables by position (files are named
+        `runnable_{i}_tasks.json`), or a mapping of runnable `displayName` to
+        task list (files are named `{name}_tasks.json`). When using a mapping,
+        every runnable in the job must have a unique `displayName`, and keys
+        are matched by `displayName` regardless of dict order. Names may only
+        contain `[A-Za-z0-9_.-]`, cannot consist only of `.`, and must be
+        unique. This is mutually exclusive with `tasks`.
     :type runnable_tasks: Union[list[list], dict[str, list]], optional
     :return: A list of `(path, tasks)` pairs to write.
     :rtype: list[tuple[str, list]]
     :raises ValueError: If both `tasks` and `runnable_tasks` are specified, if the number
         of `runnable_tasks` does not match the number of runnables in the job, if the
         number of tasks in any `runnable_tasks` does not match the required task count,
-        if a name is not a safe file name or is duplicated, or if no tasks or
-        runnable tasks are provided.
+        if `runnable_tasks` is a mapping and runnables lack unique `displayName`s or
+        keys do not match them, if a name is not a safe file name or is duplicated, or
+        if no tasks or runnable tasks are provided.
     :raises ValueError: If there are no runnables provided in the job definition.
     """
     if tasks and runnable_tasks:
@@ -162,26 +178,41 @@ def assign_task_files(
     if runnable_tasks:
         if isinstance(runnable_tasks, Mapping):
             names = list(runnable_tasks.keys())
-            task_lists = list(runnable_tasks.values())
             for name in names:
-                if not isinstance(name, str) or not _TASK_NAME_PATTERN.fullmatch(name):
-                    raise ValueError(
-                        f"Invalid task file name {name!r}: only letters, digits, "
-                        "'_', '.' and '-' are allowed"
-                    )
+                _validate_task_file_name(name, label="task file name")
             if len(set(names)) != len(names):
                 raise ValueError("Task file names must be unique")
-            filenames = [f"{name}_tasks.json" for name in names]
+
+            runnable_names = [r.get("displayName") for r in runnables]
+            if any(not n or not isinstance(n, str) for n in runnable_names):
+                raise ValueError(
+                    "Every runnable must have a displayName when runnable_tasks is a mapping "
+                    "(or pass a list of task lists for positional matching)"
+                )
+            for r_name in runnable_names:
+                _validate_task_file_name(r_name, label="runnable displayName")
+            if len(set(runnable_names)) != len(runnable_names):
+                raise ValueError("Runnable displayName values must be unique")
+
+            if set(names) != set(runnable_names):
+                missing = [n for n in runnable_names if n not in runnable_tasks]
+                extra = [n for n in names if n not in set(runnable_names)]
+                raise ValueError(
+                    f"runnable_tasks keys must match runnable displayNames "
+                    f"(missing={missing}, unexpected={extra})"
+                )
+
+            task_lists = [runnable_tasks[r_name] for r_name in runnable_names]
+            filenames = [f"{r_name}_tasks.json" for r_name in runnable_names]
+            task_names = runnable_names
         else:
             task_lists = list(runnable_tasks)
+            if len(task_lists) != num_runnables:
+                raise ValueError(
+                    f"Need tasks for each of {num_runnables} runnables, got {len(task_lists)}"
+                )
             filenames = [f"runnable_{i}_tasks.json" for i in range(len(task_lists))]
-
-        task_names = names if isinstance(runnable_tasks, Mapping) else None
-
-        if len(task_lists) != num_runnables:
-            raise ValueError(
-                f"Need tasks for each of {num_runnables} runnables, got {len(task_lists)}"
-            )
+            task_names = None
 
         for i, runnable_task_list in enumerate(task_lists):
             if len(runnable_task_list) != num_tasks:
@@ -249,9 +280,10 @@ def prepare_multitask_job(
     :param tasks: Tasks, shared by all runnables. This is mutually exclusive
         with `runnable_tasks`.
     :type tasks: list[Union[dict, TaskArgsType]], optional
-    :param runnable_tasks: A list of tasks per runnable, or a mapping of name to
-        tasks per runnable (files are then named `{name}_tasks.json`). Must have a
-        task list for each runnable. This is mutually exclusive with `tasks`.
+    :param runnable_tasks: A list of tasks per runnable, or a mapping of runnable
+        `displayName` to tasks per runnable (files are then named
+        `{name}_tasks.json`). Must have a task list for each runnable. This is
+        mutually exclusive with `tasks`.
     :type runnable_tasks: Union[list[list], dict[str, list]], optional
     :param credentials: Credentials object or parsed JSON dict for Google Auth.
     :param str project: GCP project ID.
@@ -296,7 +328,7 @@ def create_standard_job(
     region: str,
     compute_config: ComputeConfig,
     task_count: int,
-    runnables: List[Runnable],
+    runnables: Union[List[Runnable], Mapping[str, Runnable]],
     parallelism: int = 1,
     task_count_per_node: int = 1,
     tmp_dir: str = None,
@@ -308,8 +340,16 @@ def create_standard_job(
     job = create_job_base(
         task_count, task_count_per_node=task_count_per_node, parallelism=parallelism
     )
-    for runnable in runnables:
-        add_runnable(job, runnable)
+    if isinstance(runnables, Mapping):
+        for name, runnable in runnables.items():
+            if runnable.display_name and runnable.display_name != name:
+                raise ValueError(
+                    f"Runnable display_name {runnable.display_name!r} does not match key {name!r}"
+                )
+            add_runnable(job, runnable.model_copy(update={"display_name": name}))
+    else:
+        for runnable in runnables:
+            add_runnable(job, runnable)
 
     apply_allocation_policy(job, region, compute_config)
     apply_cloud_log_policy(job)
@@ -364,7 +404,10 @@ def add_runnable(job: dict, runnable: Runnable) -> None:
     runnables = job["taskGroups"][0]["taskSpec"].setdefault("runnables", [])
 
     if isinstance(runnable, ContainerRunnable):
-        runnables.append({"container": runnable.model_dump()})
+        entry: dict = {"container": runnable.model_dump(exclude={"display_name"})}
+        if runnable.display_name:
+            entry["displayName"] = runnable.display_name
+        runnables.append(entry)
     else:
         raise TypeError("Unsupported runnable type: {}".format(type(runnable)))
 

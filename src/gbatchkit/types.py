@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Mapping, Sequence, Union
+from typing import Mapping, Optional, Sequence, Union
 
 from pydantic import BaseModel, Field
 
@@ -125,7 +125,11 @@ class ServiceAccountConfig(BaseModel):
 
 
 class Runnable(BaseModel):
-    pass
+    display_name: Optional[str] = Field(
+        default=None,
+        title="Display Name",
+        description="Optional display name for the runnable.",
+    )
 
 
 class ContainerRunnable(Runnable):
