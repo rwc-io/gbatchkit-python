@@ -1,109 +1,205 @@
 # gbatchkit-python
-Google Cloud Platform Batch Kit (GBK)
 
-## Why GBatchKit?
+A lightweight Python toolkit for running jobs on **Google Cloud Batch** without wrestling with verbose API boilerplate.
 
-GCP Batch is a powerful serverless computing platform. `gbatchkit` provides lightweight tools to use Batch more effectively.
+Google Cloud Batch lets you run containerized scripts in the cloud without managing VMs yourself. `gbatchkit` gives you clean helpers to:
 
-Key features:
+- **Define and submit jobs** (compute, GPUs, temp disks, networking, service accounts, and job dependencies).
+- **Run multi-task jobs** by passing per-task arguments through Google Cloud Storage (GCS) and reading them cleanly inside your container.
 
-* Create a straightforward job easily. This will run `my-script.py` in the given container on Batch.
+---
 
-  ```python
-  container_uri = "container_uri"
-  runnable = ContainerRunnable(
-    image_uri=container_uri,
-    entrypoint="python",
-    commands=["my-script.py"]
-  )
-  task_count = 1
-  job = create_standard_job(region, compute_config, task_count, [runnable])
-  submit_job(job, "my_unique_job_id", region)
-  ```
+## Installation
 
-  * Also supports:
-    * Customize the `service_account` and `network_interface` used to run the job.
-    * Allocate a persistent disk for temp files.
-    * Add dependency to other jobs (GCP Batch public preview feature).
+Requires Python 3.9–3.14.
 
-* Create multi-task jobs (for one or multiple runnables).
+```bash
+pip install gbatchkit
+```
 
-  * Uses Google Cloud Storage to store task arguments.
+You'll also need a Google Cloud project with the Batch API enabled and local credentials configured (for example, via `gcloud auth application-default login`—see [Authentication](#authentication--in-memory-credentials) for other options).
 
-  ```python
-  task_arguments = [{"a": 1, "b": 2}, {"a": 3, "b": 4}]
-  job = create_standard_job(region, compute_config, len(task_arguments), runnable)
-  working_directory = "gs://a-bucket/a-directory/jobs"
-  prepare_multitask_job(job, working_directory, tasks=task_arguments)
-  submit_job(job, "my_unique_job_id", region)
-  ```
+---
 
-  * Supports different arguments per runnable. In this example, the 1st runnable python script takes arguments `a` and `b` and the second runnable python script takes arguments `c` and `d`. Note that Batch requires all runnables to have the same number of tasks.
+## Getting Started
 
-    ```python
-    container_uri = "container_uri"
-    runnable1 = ContainerRunnable(
-      image_uri=container_uri,
-      entrypoint="python",
-      commands=["script1.py"]
-    )
-    runnable2 = ContainerRunnable(
-      image_uri=container_uri,
-      entrypoint="python",
-      commands=["script2.py"]
-    )
-    task_arguments = [
-      [{"a": 1, "b": 2}, {"a": 3, "b": 4}],
-      [{"c": 1, "d": 2}, {"c": 3, "d": 4}],
-    ]
-    
-    job = create_standard_job(region, compute_config, task_count=2, runnables=[runnable1, runnable2])
-    working_directory = "gs://a-bucket/a-directory/jobs"
-    prepare_multitask_job(job, working_directory, tasks=task_arguments)
-    
-    submit_job(job, "my_unique_job_id", region)
-    ```
-
-## Build the job first, upload task files at submit time
-
-`prepare_multitask_job` sets the environment variables on the job *and* writes the task files. To keep building the job free of I/O, use the two halves separately:
+Here is a minimal example that runs `my-script.py` inside a Docker container on Google Cloud Batch:
 
 ```python
-# Give runnables names (via display_name on ContainerRunnable, or a dict passed to create_standard_job):
+from gbatchkit.jobs import create_standard_job, submit_job
+from gbatchkit.types import ComputeConfig, ContainerRunnable
+
+region = "us-central1"
+compute_config = ComputeConfig(
+    machine_type="n1-standard-4",
+    provisioning_model="SPOT",  # or "STANDARD"
+)
+
+runnable = ContainerRunnable(
+    image_uri="gcr.io/my-project/my-image:latest",
+    entrypoint="python",
+    commands=["my-script.py"],
+)
+
 job = create_standard_job(
-    region,
-    compute_config,
-    task_count=len(preprocess_tasks),
+    region=region,
+    compute_config=compute_config,
+    task_count=1,
+    runnables=[runnable],
+)
+
+submit_job(job, job_id="my-unique-job-id", region=region)
+```
+
+> **Tip:** You can also build a `ComputeConfig` from a short string using `parse_compute_config("n1-standard-4:SPOT")` or with a GPU like `parse_compute_config("n1-standard-4:STANDARD+nvidia-tesla-t4:1")`.
+
+---
+
+## Running Multi-Task Jobs
+
+Often you want to run the same container across many different inputs (for example, processing 100 files in parallel). Instead of creating 100 separate jobs, you can submit **one** job with `task_count` tasks and let `gbatchkit` pass each task its own arguments via Google Cloud Storage.
+
+### 1. Submit the job with task arguments
+
+`prepare_multitask_job` writes your list of task arguments to a JSON file in GCS and sets the `GBATCHKIT_ARGS_PATH` environment variable on the job:
+
+```python
+from gbatchkit.jobs import create_standard_job, prepare_multitask_job, submit_job
+from gbatchkit.types import ComputeConfig, ContainerRunnable
+
+region = "us-central1"
+compute_config = ComputeConfig(machine_type="n1-standard-4")
+runnable = ContainerRunnable(
+    image_uri="gcr.io/my-project/my-image:latest",
+    entrypoint="python",
+    commands=["my-script.py"],
+)
+
+task_arguments = [
+    {"a": 1, "b": 2},
+    {"a": 3, "b": 4},
+]
+
+job = create_standard_job(
+    region=region,
+    compute_config=compute_config,
+    task_count=len(task_arguments),
+    runnables=[runnable],
+    parallelism=2,  # run up to 2 tasks concurrently
+)
+
+working_directory = "gs://my-bucket/jobs/my-unique-job-id"
+prepare_multitask_job(job, working_directory, tasks=task_arguments)
+
+submit_job(job, job_id="my-unique-job-id", region=region)
+```
+
+### 2. Read the arguments inside your script
+
+Inside `my-script.py`, call `get_task_arguments()`. When running on Batch, it reads `GBATCHKIT_ARGS_PATH` and automatically picks out the entry for the current task (`BATCH_TASK_INDEX`):
+
+```python
+from pydantic import BaseModel
+from gbatchkit.inputs import get_task_arguments
+
+class MyArgs(BaseModel):
+    a: int
+    b: int
+
+# Returns a MyArgs instance
+args = get_task_arguments(task_args_cls=MyArgs)
+print(args.a, args.b)
+```
+
+If you omit `task_args_cls`, `get_task_arguments()` returns a plain `dict`.
+
+**Local testing bonus:** When `GBATCHKIT_ARGS_PATH` is not set, `get_task_arguments(task_args_cls=MyArgs)` falls back to parsing command-line flags, so you can test the same script locally with:
+
+```bash
+python my-script.py --a 1 --b 2
+```
+
+### Multiple runnables in a job
+
+A Batch job can run multiple containers in sequence for each task. You can pass a dict of named runnables to `create_standard_job` and give each runnable its own task arguments with `runnable_tasks`:
+
+```python
+preprocess_runnable = ContainerRunnable(
+    image_uri="gcr.io/my-project/my-image:latest",
+    entrypoint="python",
+    commands=["preprocess.py"],
+)
+predict_runnable = ContainerRunnable(
+    image_uri="gcr.io/my-project/my-image:latest",
+    entrypoint="python",
+    commands=["predict.py"],
+)
+
+preprocess_tasks = [{"input": "file1.csv"}, {"input": "file2.csv"}]
+predict_tasks = [{"model": "v1"}, {"model": "v2"}]
+
+job = create_standard_job(
+    region=region,
+    compute_config=compute_config,
+    task_count=2,
     runnables={"preprocess": preprocess_runnable, "predict": predict_runnable},
 )
 
-# Pure: validates, sets GBATCHKIT_ARGS_PATH, returns [(path, tasks), ...]. Writes nothing.
-task_files = assign_task_files(
+prepare_multitask_job(
     job,
-    "gs://a-bucket/a-directory/jobs",
-    # Mapping keys match each runnable's displayName (key order does not matter) and give
-    # files like preprocess_tasks.json, predict_tasks.json.
-    # A plain list of lists matches by position and gives runnable_0_tasks.json, runnable_1_tasks.json, ...
+    working_directory="gs://my-bucket/jobs/pipeline-1",
     runnable_tasks={"preprocess": preprocess_tasks, "predict": predict_tasks},
 )
 
-# Later, just before submitting:
-write_task_files(task_files)
-submit_job(job, "my_unique_job_id", region)
+submit_job(job, job_id="pipeline-1", region=region)
 ```
 
-When `runnable_tasks` is a mapping, every runnable in `job` must have a unique `displayName` (set via `ContainerRunnable(..., display_name=...)` or by passing a dict of runnables to `create_standard_job`), and the mapping's keys must match those `displayName`s. Names may contain only `[A-Za-z0-9_.-]` (cannot consist only of `.`) and must be unique. `prepare_multitask_job` is `assign_task_files` followed by `write_task_files`.
+> **Note:** Batch requires every runnable in a job to have the same number of tasks (`task_count`). If you pass `runnable_tasks` as a mapping, every runnable must have a unique name (via the dict passed to `create_standard_job` or `ContainerRunnable(..., display_name=...)`). Names may only contain `[A-Za-z0-9_.-]` and cannot consist only of `.`.
+
+---
+
+## Job Configuration Options
+
+`create_standard_job` accepts several optional parameters for common infrastructure needs:
+
+- **Concurrency (`parallelism`, `task_count_per_node`)**: Control how many tasks run at once and how many tasks share each VM.
+- **Temporary disk (`tmp_dir`, `tmp_dir_size_gb`)**: Attach a persistent disk for scratch files and automatically set `TMPDIR`. `tmp_dir` must be a single directory under `/mnt/disks/` (for example, `tmp_dir="/mnt/disks/workspace"`, `tmp_dir_size_gb=50`).
+- **Networking (`network_interface`)**: Pass a `NetworkInterfaceConfig(network=..., subnetwork=..., no_external_ip_address=...)` from `gbatchkit.types`.
+- **Service account (`service_account`)**: Pass a `ServiceAccountConfig(email=..., scopes=...)` from `gbatchkit.types` to control what permissions the VM has.
+- **Job dependencies (`depends_on_job_ids`)**: Wait for other Batch jobs before starting (GCP Batch public preview feature). Pass a list of job IDs (all must succeed) or a dict mapping job IDs to `"SUCCEEDED"`, `"FAILED"`, or `"FINISHED"` (or `DependencyType` enum values).
+
+---
+
+## Separating Job Building from GCS Uploads
+
+`prepare_multitask_job` mutates the job definition *and* uploads task JSON files to GCS. If you want to build and validate your job definition first without performing any cloud I/O, split it into `assign_task_files` and `write_task_files`:
+
+```python
+from gbatchkit.jobs import assign_task_files, submit_job, write_task_files
+
+# Pure in-memory step: validates inputs, sets GBATCHKIT_ARGS_PATH, writes nothing
+task_files = assign_task_files(
+    job,
+    "gs://my-bucket/jobs/pipeline-1",
+    runnable_tasks={"preprocess": preprocess_tasks, "predict": predict_tasks},
+)
+
+# Later, when ready to run:
+write_task_files(task_files)
+submit_job(job, job_id="pipeline-1", region=region)
+```
+
+`prepare_multitask_job` is simply `assign_task_files` followed by `write_task_files`.
+
+---
 
 ## Authentication & In-Memory Credentials
 
-By default, functions in `gbatchkit` fall back to Application Default Credentials (ADC).
+By default, `gbatchkit` uses Google Cloud's **Application Default Credentials (ADC)**.
 
-For environments where credentials are held in memory (such as web servers handling per-session credentials), you can pass an explicit `credentials` argument to `submit_job`, `prepare_multitask_job`, `write_task_files`, `write_tasks`, or `get_task_arguments`.
-
-The `credentials` parameter accepts either a `google.auth.credentials.Credentials` object or a raw parsed JSON dictionary (e.g. from a service account key file).
+In environments where credentials are held in memory (such as a web server handling per-session credentials), you can pass an explicit `credentials` argument—either a `google.auth.credentials.Credentials` object or a parsed service account JSON `dict`—along with an optional `project` to `submit_job`, `prepare_multitask_job`, `write_task_files`, `write_tasks`, and `get_task_arguments`:
 
 ```python
-# In-memory service account credentials JSON dict
 credentials_json = {
     "type": "service_account",
     "project_id": "my-project",
@@ -115,18 +211,28 @@ credentials_json = {
     "token_uri": "https://oauth2.googleapis.com/token",
 }
 
-# The credential drives both GCP Batch job submission and GCS task-file I/O
 prepare_multitask_job(
     job,
-    working_directory="gs://a-bucket/jobs",
+    working_directory="gs://my-bucket/jobs",
     tasks=task_arguments,
     credentials=credentials_json,
 )
 
 submit_job(
     job,
-    job_id="my_unique_job_id",
+    job_id="my-unique-job-id",
     region=region,
     credentials=credentials_json,
 )
 ```
+
+---
+
+## Where to Learn More
+
+- **Job creation & submission**: [`src/gbatchkit/jobs.py`](src/gbatchkit/jobs.py)
+- **Configuration types & `parse_compute_config`**: [`src/gbatchkit/types.py`](src/gbatchkit/types.py)
+- **Reading task arguments**: [`src/gbatchkit/inputs.py`](src/gbatchkit/inputs.py)
+- **Runnable task script example**: [`tests/example_task.py`](tests/example_task.py)
+- **Unit tests**: [`tests/gbatchkit/`](tests/gbatchkit/)
+
