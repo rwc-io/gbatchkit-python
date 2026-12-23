@@ -37,6 +37,7 @@ jobs:
       with:
         tag_name: "v${{ needs.build.outputs.version }}"
         name: "v${{ needs.build.outputs.version }}"
+        prerelease: ${{ needs.build.outputs.prerelease == 'true' }}
         generate_release_notes: true
         files: |
           dist/*

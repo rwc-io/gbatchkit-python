@@ -11,7 +11,7 @@ Google Cloud Batch lets you run containerized scripts in the cloud without manag
 
 ## Installation
 
-Requires Python 3.9–3.14.
+Requires Python 3.10–3.15.
 
 ```bash
 pip install gbatchkit
@@ -232,9 +232,9 @@ submit_job(
 
 ## Where to Learn More
 
-- **Job creation & submission**: [`src/gbatchkit/jobs.py`](src/gbatchkit/jobs.py)
-- **Configuration types & `parse_compute_config`**: [`src/gbatchkit/types.py`](src/gbatchkit/types.py)
-- **Reading task arguments**: [`src/gbatchkit/inputs.py`](src/gbatchkit/inputs.py)
-- **Runnable task script example**: [`tests/example_task.py`](tests/example_task.py)
-- **Unit tests**: [`tests/gbatchkit/`](tests/gbatchkit/)
+- **Job creation & submission**: [`src/gbatchkit/jobs.py`](https://github.com/rwc-io/gbatchkit-python/blob/main/src/gbatchkit/jobs.py)
+- **Configuration types & `parse_compute_config`**: [`src/gbatchkit/types.py`](https://github.com/rwc-io/gbatchkit-python/blob/main/src/gbatchkit/types.py)
+- **Reading task arguments**: [`src/gbatchkit/inputs.py`](https://github.com/rwc-io/gbatchkit-python/blob/main/src/gbatchkit/inputs.py)
+- **Runnable task script example**: [`tests/example_task.py`](https://github.com/rwc-io/gbatchkit-python/blob/main/tests/example_task.py)
+- **Unit tests**: [`tests/gbatchkit/`](https://github.com/rwc-io/gbatchkit-python/tree/main/tests/gbatchkit)
 

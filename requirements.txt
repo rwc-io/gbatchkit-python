@@ -1,4 +1,0 @@
-google-cloud-batch
-google-cloud-storage
-pydantic
-smart_open[gcs]
