@@ -177,3 +177,138 @@ def test_get_batch_indexed_task_out_of_range(mock_env_path, monkeypatch, bad_ind
     tasks_path = os.environ["GBATCHKIT_ARGS_PATH"]
     with pytest.raises(ValueError, match="out of range"):
         get_batch_indexed_task(tasks_path)
+
+
+def test_get_task_arguments_expanded_cli_types():
+    from enum import Enum
+    from pathlib import Path
+    from typing import Annotated, Literal, Optional
+
+    from pydantic import Field, ValidationError
+
+    class Mode(str, Enum):
+        FAST = "fast"
+        ACCURATE = "accurate"
+
+    class ComplexArgs(BaseModel):
+        count: int
+        ratio: float
+        name: str
+        dry_run: bool
+        note: Optional[str] = None
+        alias_opt: int | None = None
+        tags: list[str]
+        numbers: Optional[list[int]] = None
+        annotated_nums: Annotated[list[int], Field(default_factory=list)]
+        flavor: Literal["alpha", "beta"]
+        mode: Mode
+        output_dir: Path
+
+    parsed = get_task_arguments(
+        ComplexArgs,
+        args=[
+            "--count",
+            "5",
+            "--ratio",
+            "0.75",
+            "--name",
+            "job-1",
+            "--dry_run",
+            "false",
+            "--tags",
+            "a",
+            "b",
+            "c",
+            "--numbers",
+            "1",
+            "2",
+            "--annotated_nums",
+            "10",
+            "20",
+            "--flavor",
+            "beta",
+            "--mode",
+            "accurate",
+            "--output_dir",
+            "/tmp/out",
+        ],
+    )
+    assert parsed.count == 5
+    assert parsed.ratio == 0.75
+    assert parsed.name == "job-1"
+    assert parsed.dry_run is False
+    assert parsed.note is None
+    assert parsed.alias_opt is None
+    assert parsed.tags == ["a", "b", "c"]
+    assert parsed.numbers == [1, 2]
+    assert parsed.annotated_nums == [10, 20]
+    assert parsed.flavor == "beta"
+    assert parsed.mode is Mode.ACCURATE
+    assert parsed.output_dir == Path("/tmp/out")
+
+    # Optional list omitted, bool true, empty list passed
+    parsed_defaults = get_task_arguments(
+        ComplexArgs,
+        args=[
+            "--count",
+            "1",
+            "--ratio",
+            "1.0",
+            "--name",
+            "job-2",
+            "--dry_run",
+            "true",
+            "--note",
+            "hello",
+            "--alias_opt",
+            "42",
+            "--tags",
+            "--flavor",
+            "alpha",
+            "--mode",
+            "fast",
+            "--output_dir",
+            "relative/path",
+        ],
+    )
+    assert parsed_defaults.dry_run is True
+    assert parsed_defaults.note == "hello"
+    assert parsed_defaults.alias_opt == 42
+    assert parsed_defaults.tags == []
+    assert parsed_defaults.numbers is None
+    assert parsed_defaults.annotated_nums == []
+
+    # Invalid literal still rejected by Pydantic
+    with pytest.raises(ValidationError):
+        get_task_arguments(
+            ComplexArgs,
+            args=[
+                "--count",
+                "1",
+                "--ratio",
+                "1.0",
+                "--name",
+                "job-3",
+                "--dry_run",
+                "true",
+                "--tags",
+                "x",
+                "--flavor",
+                "gamma",
+                "--mode",
+                "fast",
+                "--output_dir",
+                "/tmp/out",
+            ],
+        )
+
+
+def test_parse_cmdline_args_returns_dict():
+    from gbatchkit.inputs import parse_cmdline_args
+
+    class SimpleArgs(BaseModel):
+        x: int
+        items: list[str]
+
+    result = parse_cmdline_args(SimpleArgs, args=["--x", "10", "--items", "a", "b"])
+    assert result == {"x": "10", "items": ["a", "b"]}

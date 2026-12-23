@@ -138,10 +138,12 @@ class ContainerRunnable(Runnable):
         description="The URI of the container image to use for the job.",
     )
     entrypoint: str = Field(
+        default="",
         title="Entrypoint",
         description="The entrypoint to use for the container.",
     )
     commands: list[str] = Field(
+        default_factory=list,
         title="Commands",
         description="The command arguments.",
     )

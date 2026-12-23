@@ -40,3 +40,28 @@ def test_parse_compute_config():
         parse_compute_config("invalid:format:string")
     with pytest.raises(ValueError):
         parse_compute_config("n1-standard-4:SPOT+gpu:1:1")
+
+
+def test_container_runnable_defaults_and_batch_v1_roundtrip():
+    import json
+
+    from google.cloud import batch_v1
+
+    from gbatchkit.jobs import create_standard_job
+    from gbatchkit.types import ComputeConfig, ContainerRunnable
+
+    runnable = ContainerRunnable(image_uri="gcr.io/my-project/my-image:latest")
+    assert runnable.entrypoint == ""
+    assert runnable.commands == []
+
+    job_dict = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(),
+        task_count=1,
+        runnables=[runnable],
+    )
+    job_proto = batch_v1.Job.from_json(json.dumps(job_dict))
+    container = job_proto.task_groups[0].task_spec.runnables[0].container
+    assert container.image_uri == "gcr.io/my-project/my-image:latest"
+    assert container.entrypoint == ""
+    assert list(container.commands) == []
