@@ -82,16 +82,20 @@ def test_get_batch_indexed_task_with_credentials(
     mock_smart_open, mock_storage_client_cls, mock_task_index
 ):
     from unittest.mock import MagicMock
+
     import google.oauth2.service_account
+
     from gbatchkit.inputs import get_batch_indexed_task
-    from tests.gbatchkit.jobs_test import make_sa_dict
+    from tests.helpers import make_sa_dict
 
     mock_storage_client = MagicMock()
     mock_storage_client_cls.return_value = mock_storage_client
 
     mock_file = MagicMock()
     mock_file.__enter__.return_value = mock_file
-    mock_file.read.return_value = json.dumps([{"arg1": 11, "arg2": "a"}, {"arg1": 22, "arg2": "b"}])
+    mock_file.read.return_value = json.dumps(
+        [{"arg1": 11, "arg2": "a"}, {"arg1": 22, "arg2": "b"}]
+    )
     mock_smart_open.return_value = mock_file
 
     sa_dict = make_sa_dict("task-input-proj")
@@ -102,7 +106,9 @@ def test_get_batch_indexed_task_with_credentials(
     mock_storage_client_cls.assert_called_once()
     _, storage_kwargs = mock_storage_client_cls.call_args
     assert storage_kwargs["project"] == "task-input-proj"
-    assert isinstance(storage_kwargs["credentials"], google.oauth2.service_account.Credentials)
+    assert isinstance(
+        storage_kwargs["credentials"], google.oauth2.service_account.Credentials
+    )
 
     mock_smart_open.assert_called_once_with(
         "gs://bucket/tasks.json",
@@ -116,11 +122,14 @@ def test_get_batch_indexed_task_without_credentials_omits_transport_params(
     mock_smart_open, mock_task_index
 ):
     from unittest.mock import MagicMock
+
     from gbatchkit.inputs import get_batch_indexed_task
 
     mock_file = MagicMock()
     mock_file.__enter__.return_value = mock_file
-    mock_file.read.return_value = json.dumps([{"arg1": 11, "arg2": "a"}, {"arg1": 22, "arg2": "b"}])
+    mock_file.read.return_value = json.dumps(
+        [{"arg1": 11, "arg2": "a"}, {"arg1": 22, "arg2": "b"}]
+    )
     mock_smart_open.return_value = mock_file
 
     result = get_batch_indexed_task("gs://bucket/tasks.json")

@@ -3,9 +3,9 @@ from unittest.mock import MagicMock, patch
 
 import google.api_core.exceptions
 import google.auth
+import pytest
 from google.cloud import batch_v1, batch_v1alpha
 from google.protobuf.json_format import ParseError
-import pytest
 
 from gbatchkit.jobs import (
     add_attached_disk,
@@ -673,31 +673,13 @@ def test_add_tmp_dir_validation_failure(invalid_tmp_dir):
         add_tmp_dir(job, invalid_tmp_dir, 10)
 
 
-def make_sa_dict(project_id="test-sa-project"):
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    pem = key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ).decode("utf-8")
-    return {
-        "type": "service_account",
-        "project_id": project_id,
-        "private_key_id": "key-id",
-        "private_key": pem,
-        "client_email": f"test-sa@{project_id}.iam.gserviceaccount.com",
-        "client_id": "123456789",
-        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-        "token_uri": "https://oauth2.googleapis.com/token",
-    }
+from tests.helpers import make_sa_dict
 
 
 def test_resolve_credentials_from_dict():
-    from gbatchkit.jobs import BATCH_SCOPES, _resolve_credentials
     import google.oauth2.service_account
+
+    from gbatchkit.jobs import BATCH_SCOPES, _resolve_credentials
 
     sa_dict = make_sa_dict("sa-project-123")
     creds, project = _resolve_credentials(credentials=sa_dict)
@@ -708,8 +690,9 @@ def test_resolve_credentials_from_dict():
 
 
 def test_resolve_credentials_from_object():
-    from gbatchkit.jobs import BATCH_SCOPES, _resolve_credentials
     import google.oauth2.service_account
+
+    from gbatchkit.jobs import BATCH_SCOPES, _resolve_credentials
 
     sa_dict = make_sa_dict("obj-project-456")
     creds_obj = google.oauth2.service_account.Credentials.from_service_account_info(
@@ -800,7 +783,10 @@ def test_credentials_dict_authenticates_submit_and_task_write(
 
     mock_batch_client_cls.assert_called_once()
     _, batch_kwargs = mock_batch_client_cls.call_args
-    assert batch_kwargs["credentials"].service_account_email == resolved_creds.service_account_email
+    assert (
+        batch_kwargs["credentials"].service_account_email
+        == resolved_creds.service_account_email
+    )
     assert batch_kwargs["credentials"].project_id == resolved_creds.project_id
 
 
@@ -1028,11 +1014,11 @@ def test_assign_task_files_named_count_error_includes_name():
 
 
 def test_assign_task_files_duplicate_names_rejected():
-    from gbatchkit.jobs import assign_task_files
-
     # A dict can't hold duplicate keys, so exercise the check with a Mapping
     # that yields repeated keys.
     from collections.abc import Mapping
+
+    from gbatchkit.jobs import assign_task_files
 
     class Dupes(Mapping):
         def __init__(self, items):
@@ -1081,7 +1067,10 @@ def test_prepare_multitask_job_named_runnable_tasks(mock_open):
     prepare_multitask_job(
         job,
         "/d",
-        runnable_tasks={"predict": [{"b": 1}, {"b": 2}], "preprocess": [{"a": 1}, {"a": 2}]},
+        runnable_tasks={
+            "predict": [{"b": 1}, {"b": 2}],
+            "preprocess": [{"a": 1}, {"a": 2}],
+        },
     )
     assert [c.args for c in mock_open.call_args_list] == [
         ("/d/preprocess_tasks.json", "w"),
@@ -1156,6 +1145,7 @@ def test_prepare_multitask_job_unnamed_files_unchanged(mock_open):
 
 def test_resolve_credentials_adc_failure_chains_error():
     from google.auth.exceptions import DefaultCredentialsError
+
     from gbatchkit.jobs import _resolve_credentials
 
     err = DefaultCredentialsError("no adc here")
@@ -1167,6 +1157,7 @@ def test_resolve_credentials_adc_failure_chains_error():
 
 def test_resolve_credentials_adc_failure_with_project_does_not_raise():
     from google.auth.exceptions import DefaultCredentialsError
+
     from gbatchkit.jobs import _resolve_credentials
 
     with patch("google.auth.default", side_effect=DefaultCredentialsError("x")):

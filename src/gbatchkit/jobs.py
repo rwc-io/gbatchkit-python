@@ -9,8 +9,8 @@ from typing import List, Optional, Tuple, TypeVar, Union
 
 import google.auth
 import google.auth.exceptions
-from google.cloud import batch_v1, batch_v1alpha, storage
 import smart_open
+from google.cloud import batch_v1, batch_v1alpha, storage
 
 from gbatchkit.types import (
     ComputeConfig,

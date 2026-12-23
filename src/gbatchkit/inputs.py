@@ -5,8 +5,8 @@ import sys
 from typing import Dict, List, Optional, Type, TypeVar, Union
 
 import google.auth.credentials
-from google.cloud import storage
 import smart_open
+from google.cloud import storage
 
 from gbatchkit.jobs import _resolve_credentials
 
