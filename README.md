@@ -51,7 +51,9 @@ job = create_standard_job(
 submit_job(job, job_id="my-unique-job-id", region=region)
 ```
 
-> **Tip:** You can also build a `ComputeConfig` from a short string using `parse_compute_config("n1-standard-4:SPOT")` or with a GPU like `parse_compute_config("n1-standard-4:STANDARD+nvidia-tesla-t4:1")`.
+> **Tip:** You can also let Google Cloud Batch choose a machine type automatically by specifying CPUs and memory instead of `machine_type`:
+> `ComputeConfig(cpus=4, memory_gb=16, provisioning_model="SPOT")`.
+> Or build any `ComputeConfig` from a short string using `parse_compute_config("n1-standard-4:SPOT")`, `parse_compute_config("4cpu,16gb:SPOT")`, or with a GPU like `parse_compute_config("n1-standard-4:STANDARD+nvidia-tesla-t4:1")` / `parse_compute_config("4cpu,16gb:SPOT+nvidia-tesla-t4:1")`.
 
 ---
 

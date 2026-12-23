@@ -1294,3 +1294,100 @@ def test_assign_task_files_empty_lists_is_not_none():
 
     with pytest.raises(ValueError, match="Specify tasks or runnable_tasks, not both"):
         assign_task_files(job, "gs://bucket/dir", tasks=[], runnable_tasks=[])
+
+
+def test_create_standard_job_cpu_and_memory_resource():
+    job = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(cpus=4, memory_gb=16),
+        task_count=1,
+        runnables=[ContainerRunnable(image_uri="img", entrypoint="", commands=[])],
+    )
+
+    policy = job["allocationPolicy"]["instances"][0]["policy"]
+    assert "machineType" not in policy
+    assert policy["provisioningModel"] == "SPOT"
+
+    task_spec = job["taskGroups"][0]["taskSpec"]
+    assert task_spec["computeResource"] == {"cpuMilli": 4000, "memoryMib": 16384}
+
+    v1_job = batch_v1.Job.from_json(json.dumps(job))
+    assert v1_job.allocation_policy.instances[0].policy.machine_type == ""
+    assert v1_job.task_groups[0].task_spec.compute_resource.cpu_milli == 4000
+    assert v1_job.task_groups[0].task_spec.compute_resource.memory_mib == 16384
+
+    v1alpha_job = batch_v1alpha.Job.from_json(json.dumps(job))
+    assert v1alpha_job.allocation_policy.instances[0].policy.machine_type == ""
+    assert v1alpha_job.task_groups[0].task_spec.compute_resource.cpu_milli == 4000
+    assert v1alpha_job.task_groups[0].task_spec.compute_resource.memory_mib == 16384
+
+
+def test_create_standard_job_cpu_and_memory_with_gpu_and_fractions():
+    job = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(
+            cpus=0.5,
+            memory_gb=1.5,
+            provisioning_model="STANDARD",
+            accelerator_type="nvidia-tesla-t4",
+            accelerator_count=1,
+        ),
+        task_count=1,
+        runnables=[ContainerRunnable(image_uri="img", entrypoint="", commands=[])],
+    )
+
+    instance = job["allocationPolicy"]["instances"][0]
+    assert instance["installGpuDrivers"] is True
+    policy = instance["policy"]
+    assert "machineType" not in policy
+    assert policy["provisioningModel"] == "STANDARD"
+    assert policy["accelerators"] == [{"type": "nvidia-tesla-t4", "count": 1}]
+    assert job["taskGroups"][0]["taskSpec"]["computeResource"] == {
+        "cpuMilli": 500,
+        "memoryMib": 1536,
+    }
+
+    v1_job = batch_v1.Job.from_json(json.dumps(job))
+    assert v1_job.task_groups[0].task_spec.compute_resource.cpu_milli == 500
+    assert v1_job.task_groups[0].task_spec.compute_resource.memory_mib == 1536
+    assert (
+        v1_job.allocation_policy.instances[0].policy.accelerators[0].type_
+        == "nvidia-tesla-t4"
+    )
+
+    v1alpha_job = batch_v1alpha.Job.from_json(json.dumps(job))
+    assert v1alpha_job.task_groups[0].task_spec.compute_resource.cpu_milli == 500
+    assert v1alpha_job.task_groups[0].task_spec.compute_resource.memory_mib == 1536
+
+
+def test_create_standard_job_machine_type_omits_compute_resource():
+    job = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(machine_type="n1-standard-4"),
+        task_count=1,
+        runnables=[ContainerRunnable(image_uri="img", entrypoint="", commands=[])],
+    )
+
+    assert (
+        job["allocationPolicy"]["instances"][0]["policy"]["machineType"]
+        == "n1-standard-4"
+    )
+    assert "computeResource" not in job["taskGroups"][0]["taskSpec"]
+
+
+def test_apply_allocation_policy_rejects_tiny_cpu_or_memory():
+    from gbatchkit.jobs import apply_allocation_policy
+
+    with pytest.raises(ValueError, match="milliCPU"):
+        apply_allocation_policy(
+            {"taskGroups": [{"taskSpec": {}}]},
+            "us-central1",
+            ComputeConfig(cpus=0.0001, memory_gb=1),
+        )
+
+    with pytest.raises(ValueError, match="MiB"):
+        apply_allocation_policy(
+            {"taskGroups": [{"taskSpec": {}}]},
+            "us-central1",
+            ComputeConfig(cpus=1, memory_gb=0.0001),
+        )

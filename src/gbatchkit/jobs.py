@@ -428,7 +428,8 @@ def apply_allocation_policy(
     compute_config: ComputeConfig,
 ) -> None:
     """
-    Apply an allocation policy to the job definition: machine type, provisioning model, and GPU.
+    Apply an allocation policy to the job definition: machine type (or compute resources),
+    provisioning model, and GPU.
     """
     if (compute_config.accelerator_type and not compute_config.accelerator_count) or (
         compute_config.accelerator_count and not compute_config.accelerator_type
@@ -437,13 +438,16 @@ def apply_allocation_policy(
     if compute_config.provisioning_model not in ["SPOT", "STANDARD"]:
         raise ValueError("Provisioning model must be either SPOT or STANDARD")
 
+    policy: dict = {
+        "provisioningModel": compute_config.provisioning_model,
+    }
+    if compute_config.machine_type:
+        policy["machineType"] = compute_config.machine_type
+
     job["allocationPolicy"] = {
         "instances": [
             {
-                "policy": {
-                    "machineType": compute_config.machine_type,
-                    "provisioningModel": compute_config.provisioning_model,
-                },
+                "policy": policy,
             }
         ],
         "location": {"allowedLocations": [f"regions/{region}"]},
@@ -451,12 +455,34 @@ def apply_allocation_policy(
 
     if compute_config.accelerator_type:
         job["allocationPolicy"]["instances"][0]["installGpuDrivers"] = True
-        job["allocationPolicy"]["instances"][0]["policy"]["accelerators"] = [
+        policy["accelerators"] = [
             {
                 "type": compute_config.accelerator_type,
                 "count": compute_config.accelerator_count,
             }
         ]
+
+    if compute_config.cpus is not None and compute_config.memory_gb is not None:
+        cpu_milli = round(compute_config.cpus * 1000)
+        memory_mib = round(compute_config.memory_gb * 1024)
+        if cpu_milli < 1:
+            raise ValueError(
+                f"cpus must resolve to at least 1 milliCPU, got {compute_config.cpus!r}"
+            )
+        if memory_mib < 1:
+            raise ValueError(
+                f"memory_gb must resolve to at least 1 MiB, got {compute_config.memory_gb!r}"
+            )
+        task_groups = job.setdefault("taskGroups", [{"taskSpec": {}}])
+        task_spec = task_groups[0].setdefault("taskSpec", {})
+        task_spec["computeResource"] = {
+            "cpuMilli": cpu_milli,
+            "memoryMib": memory_mib,
+        }
+    elif "taskGroups" in job and job["taskGroups"]:
+        task_spec = job["taskGroups"][0].get("taskSpec")
+        if isinstance(task_spec, dict):
+            task_spec.pop("computeResource", None)
 
 
 def apply_cloud_log_policy(job: dict) -> None:
