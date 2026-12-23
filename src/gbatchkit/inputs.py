@@ -2,7 +2,19 @@ import argparse
 import json
 import os
 import sys
-from typing import Dict, List, Optional, Type, TypeVar, Union
+import types
+from typing import (
+    Annotated,
+    Any,
+    Dict,
+    List,
+    Optional,
+    Type,
+    TypeVar,
+    Union,
+    get_args,
+    get_origin,
+)
 
 import google.auth.credentials
 import smart_open
@@ -106,33 +118,49 @@ def get_batch_indexed_task(
     return tasks_spec[task_index]
 
 
+def _is_list_annotation(annotation: Any) -> bool:
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _is_list_annotation(get_args(annotation)[0])
+    if origin is Union or origin is types.UnionType:
+        return any(
+            _is_list_annotation(arg)
+            for arg in get_args(annotation)
+            if arg is not type(None)
+        )
+    return annotation is list or origin is list
+
+
 def parse_cmdline_args(
     task_args_cls: Type[TaskArgsType] = None,
     task_name: str = None,
     args: List[str] = None,
-) -> TaskArgsType:
+) -> dict[str, Any]:
     """
     Parse command line arguments.
 
     :param task_args_cls: A Pydantic model class defining the expected arguments. (Required if parsing from the command line.)
     :param task_name: Name of the task. Used to print parsing help.
     :param args: Command line arguments to parse. If None, sys.argv[1:] is used.
-    :return: Parsed arguments as a Pydantic model instance.
+    :return: Parsed arguments as a dictionary for Pydantic model construction.
     """
-    task_name = task_name or (task_args_cls and task_args_cls.__name__) or "task"
+    if task_args_cls is None:
+        raise ValueError("task_args_cls is required")
+
+    task_name = task_name or task_args_cls.__name__ or "task"
 
     model_fields = task_args_cls.model_fields
 
     parser = argparse.ArgumentParser(task_name)
 
-    for key in model_fields.keys():
-        field = model_fields[key]
-        parser.add_argument(
-            f"--{key}",
-            help=field.description,
-            type=field.annotation,
-            required=field.is_required(),
-        )
+    for key, field in model_fields.items():
+        add_argument_kwargs: dict[str, Any] = {
+            "help": field.description,
+            "required": field.is_required(),
+        }
+        if _is_list_annotation(field.annotation):
+            add_argument_kwargs["nargs"] = "*"
+        parser.add_argument(f"--{key}", **add_argument_kwargs)
 
     parsed_args = parser.parse_args(args)
     return {k: v for k, v in vars(parsed_args).items() if v is not None}
