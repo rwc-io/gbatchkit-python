@@ -1170,3 +1170,127 @@ def test_resolve_credentials_other_adc_errors_propagate():
     with patch("google.auth.default", side_effect=RuntimeError("boom")):
         with pytest.raises(RuntimeError):
             _resolve_credentials(project="p")
+
+
+def test_create_standard_job_tmp_dir_validation():
+    runnables = [ContainerRunnable(image_uri="img", entrypoint="", commands=[])]
+    compute = ComputeConfig()
+
+    with pytest.raises(ValueError, match="tmp_dir_size_gb must be set"):
+        create_standard_job(
+            region="us-central1",
+            compute_config=compute,
+            task_count=1,
+            runnables=runnables,
+            tmp_dir="/mnt/disks/workspace",
+        )
+
+    with pytest.raises(
+        ValueError, match="tmp_dir_size_gb cannot be set without tmp_dir"
+    ):
+        create_standard_job(
+            region="us-central1",
+            compute_config=compute,
+            task_count=1,
+            runnables=runnables,
+            tmp_dir_size_gb=10,
+        )
+
+    with pytest.raises(ValueError, match="positive number"):
+        create_standard_job(
+            region="us-central1",
+            compute_config=compute,
+            task_count=1,
+            runnables=runnables,
+            tmp_dir="/mnt/disks/workspace",
+            tmp_dir_size_gb=0,
+        )
+
+    with pytest.raises(ValueError, match="positive number"):
+        create_standard_job(
+            region="us-central1",
+            compute_config=compute,
+            task_count=1,
+            runnables=runnables,
+            tmp_dir="/mnt/disks/workspace",
+            tmp_dir_size_gb=-5,
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_size", [None, True, False, 0, -1, -0.5, float("nan"), float("inf")]
+)
+def test_add_attached_disk_and_tmp_dir_reject_invalid_sizes(bad_size):
+    job = {
+        "taskGroups": [{"taskSpec": {}}],
+        "allocationPolicy": {"instances": [{"policy": {}}]},
+    }
+    with pytest.raises(ValueError, match="positive number"):
+        add_attached_disk(job, "disk-1", bad_size)
+
+    with pytest.raises(ValueError, match="positive number"):
+        add_tmp_dir(job, "/mnt/disks/workspace", bad_size)
+
+
+def test_assign_task_files_strips_trailing_slashes():
+    from gbatchkit.jobs import assign_task_files
+
+    job = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(),
+        task_count=1,
+        runnables=[ContainerRunnable(image_uri="img", entrypoint="", commands=[])],
+    )
+    result = assign_task_files(job, "gs://my-bucket/jobs///", tasks=[{"a": 1}])
+    assert result == [("gs://my-bucket/jobs/tasks.json", [{"a": 1}])]
+
+    job_multi = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(),
+        task_count=1,
+        runnables=[
+            ContainerRunnable(image_uri="img1", entrypoint="", commands=[]),
+            ContainerRunnable(image_uri="img2", entrypoint="", commands=[]),
+        ],
+    )
+    result_multi = assign_task_files(
+        job_multi, "gs://my-bucket/jobs/", runnable_tasks=[[{"a": 1}], [{"b": 2}]]
+    )
+    assert [p for p, _ in result_multi] == [
+        "gs://my-bucket/jobs/runnable_0_tasks.json",
+        "gs://my-bucket/jobs/runnable_1_tasks.json",
+    ]
+
+
+@pytest.mark.parametrize("bad_dir", ["", "   ", "/", "///"])
+def test_assign_task_files_rejects_empty_working_directory(bad_dir):
+    from gbatchkit.jobs import assign_task_files
+
+    job = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(),
+        task_count=1,
+        runnables=[ContainerRunnable(image_uri="img", entrypoint="", commands=[])],
+    )
+    with pytest.raises(ValueError, match="working_directory"):
+        assign_task_files(job, bad_dir, tasks=[{"a": 1}])
+
+
+def test_assign_task_files_empty_lists_is_not_none():
+    from gbatchkit.jobs import assign_task_files
+
+    job = create_standard_job(
+        region="us-central1",
+        compute_config=ComputeConfig(),
+        task_count=2,
+        runnables=[ContainerRunnable(image_uri="img", entrypoint="", commands=[])],
+    )
+
+    with pytest.raises(ValueError, match="Need 2 tasks, got 0"):
+        assign_task_files(job, "gs://bucket/dir", tasks=[])
+
+    with pytest.raises(ValueError, match="Need tasks for each of 1 runnables, got 0"):
+        assign_task_files(job, "gs://bucket/dir", runnable_tasks=[])
+
+    with pytest.raises(ValueError, match="Specify tasks or runnable_tasks, not both"):
+        assign_task_files(job, "gs://bucket/dir", tasks=[], runnable_tasks=[])
