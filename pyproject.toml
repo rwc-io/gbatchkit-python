@@ -13,17 +13,17 @@ license-files = ["LICENSE"]
 classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Development Status :: 2 - Pre-Alpha",
 ]
 keywords = ["batch", "cloud", "google", "platform", "gcp"]
 dynamic = ["dependencies"]
-requires-python = ">=3.9, <3.15"
+requires-python = ">=3.10, <3.16"
 
 [tool.setuptools]
 # Let auto-discovery do its thing with src-layout.
@@ -32,13 +32,17 @@ requires-python = ">=3.9, <3.15"
 dependencies = {file = "requirements.txt"}
 
 [project.optional-dependencies]
-dev = ["black", "build", "bumpver", "callee", "isort", "pip-tools", "pytest", "twine"]
+dev = ["black", "build", "bumpver", "callee", "cryptography", "isort", "pip-tools", "pytest", "twine"]
 
 [project.urls]
 Homepage = "https://github.com/redwoodconsulting-io/gbatchkit-python"
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 filterwarnings = [
     # Google code throws a deprecation warning ... make it go away
     "ignore:pkg_resources:DeprecationWarning:google.crc32c",
 ]
+
+[tool.isort]
+profile = "black"
