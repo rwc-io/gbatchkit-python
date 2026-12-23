@@ -165,8 +165,14 @@ def assign_task_files(
         if no tasks or runnable tasks are provided.
     :raises ValueError: If there are no runnables provided in the job definition.
     """
-    if tasks and runnable_tasks:
+    if tasks is not None and runnable_tasks is not None:
         raise ValueError("Specify tasks or runnable_tasks, not both")
+
+    if not isinstance(working_directory, str) or not working_directory.strip():
+        raise ValueError("working_directory must be a non-empty string")
+    base_dir = working_directory.rstrip("/")
+    if not base_dir:
+        raise ValueError("working_directory must not be just '/'")
 
     runnables = job["taskGroups"][0]["taskSpec"].setdefault("runnables", [])
     if not runnables:
@@ -175,7 +181,7 @@ def assign_task_files(
     num_runnables = len(runnables)
     num_tasks = job["taskGroups"][0]["taskCount"]
 
-    if runnable_tasks:
+    if runnable_tasks is not None:
         if isinstance(runnable_tasks, Mapping):
             names = list(runnable_tasks.keys())
             for name in names:
@@ -225,16 +231,16 @@ def assign_task_files(
         for runnable, filename, runnable_task_list in zip(
             runnables, filenames, task_lists
         ):
-            path = f"{working_directory}/{filename}"
+            path = f"{base_dir}/{filename}"
             set_runnable_environment_variable(runnable, "GBATCHKIT_ARGS_PATH", path)
             task_files.append((path, runnable_task_list))
         return task_files
 
-    if tasks:
+    if tasks is not None:
         if len(tasks) != num_tasks:
             raise ValueError(f"Need {num_tasks} tasks, got {len(tasks)}")
 
-        path = f"{working_directory}/tasks.json"
+        path = f"{base_dir}/tasks.json"
         set_job_environment_variable(job, "GBATCHKIT_ARGS_PATH", path)
         return [(path, tasks)]
 
@@ -354,8 +360,12 @@ def create_standard_job(
     apply_allocation_policy(job, region, compute_config)
     apply_cloud_log_policy(job)
 
-    if tmp_dir:
+    if tmp_dir is not None:
+        if tmp_dir_size_gb is None:
+            raise ValueError("tmp_dir_size_gb must be set when tmp_dir is provided")
         add_tmp_dir(job, tmp_dir, tmp_dir_size_gb)
+    elif tmp_dir_size_gb is not None:
+        raise ValueError("tmp_dir_size_gb cannot be set without tmp_dir")
 
     if network_interface:
         add_networking_interface(job, network_interface)
@@ -458,6 +468,16 @@ def apply_cloud_log_policy(job: dict) -> None:
     }
 
 
+def _validate_disk_size_gb(size_gb: Union[int, float]) -> None:
+    if (
+        isinstance(size_gb, bool)
+        or not isinstance(size_gb, (int, float))
+        or not math.isfinite(size_gb)
+        or size_gb <= 0
+    ):
+        raise ValueError(f"size_gb must be a positive number, got {size_gb!r}")
+
+
 def add_tmp_dir(
     job: dict,
     tmp_dir: str,
@@ -466,6 +486,10 @@ def add_tmp_dir(
     """
     Add a temporary directory to the job definition.
     """
+    if not tmp_dir or not isinstance(tmp_dir, str):
+        raise ValueError(
+            "tmp_dir must be located in /mnt/disks/ and consist of a single name (e.g., /mnt/disks/workspace)."
+        )
     # Validation for attached disks being mounted as volumes located in /mnt/disks/
     # Raises ValueError if tmp_dir is outside /mnt/disks or is not a single name (no subdirectories).
     normalized_path = posixpath.normpath(tmp_dir)
@@ -475,6 +499,8 @@ def add_tmp_dir(
         raise ValueError(
             "tmp_dir must be located in /mnt/disks/ and consist of a single name (e.g., /mnt/disks/workspace)."
         )
+
+    _validate_disk_size_gb(tmp_dir_size_gb)
 
     volume_name = "job-workspace"
     add_attached_disk(job, volume_name, tmp_dir_size_gb)
@@ -491,6 +517,7 @@ def add_attached_disk(
     """
     Set the boot disk size for the job definition.
     """
+    _validate_disk_size_gb(size_gb)
     disks = job["allocationPolicy"]["instances"][0]["policy"].setdefault("disks", [])
 
     size_gb = math.ceil(size_gb)
@@ -500,7 +527,7 @@ def add_attached_disk(
             "deviceName": device_name,
             "newDisk": {
                 "type": disk_type,
-                "sizeGb": max(size_gb, 1),
+                "sizeGb": size_gb,
             },
         }
     )

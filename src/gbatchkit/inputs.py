@@ -45,7 +45,7 @@ def get_task_arguments(
     """
     args_path = os.environ.get("GBATCHKIT_ARGS_PATH", None)
 
-    if args and task_args_cls:
+    if args is not None and task_args_cls:
         # First priority: explicit args
         task_args = parse_cmdline_args(task_args_cls, task_name, args)
     elif args_path:
@@ -73,6 +73,16 @@ def get_batch_indexed_task(
     credentials: Optional[Union[google.auth.credentials.Credentials, dict]] = None,
     project: Optional[str] = None,
 ) -> Dict:
+    raw_index = os.environ.get("BATCH_TASK_INDEX")
+    if raw_index is None or raw_index == "":
+        raise ValueError("BATCH_TASK_INDEX environment variable is not set")
+    try:
+        task_index = int(raw_index)
+    except ValueError as e:
+        raise ValueError(
+            f"BATCH_TASK_INDEX must be an integer, got {raw_index!r}"
+        ) from e
+
     open_kwargs = {}
     if credentials is not None or project is not None:
         creds, resolved_project = _resolve_credentials(
@@ -84,7 +94,15 @@ def get_batch_indexed_task(
     with smart_open.open(tasks_spec_uri, "r", **open_kwargs) as tasks_spec_file:
         tasks_spec = json.load(tasks_spec_file)
 
-    task_index = int(os.environ["BATCH_TASK_INDEX"])
+    if not isinstance(tasks_spec, list):
+        raise ValueError(
+            f"Expected a JSON array in {tasks_spec_uri}, got {type(tasks_spec).__name__}"
+        )
+    if task_index < 0 or task_index >= len(tasks_spec):
+        raise ValueError(
+            f"BATCH_TASK_INDEX {task_index} is out of range for {len(tasks_spec)} tasks"
+        )
+
     return tasks_spec[task_index]
 
 

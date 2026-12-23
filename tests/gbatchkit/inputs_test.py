@@ -136,3 +136,44 @@ def test_get_batch_indexed_task_without_credentials_omits_transport_params(
 
     assert result == {"arg1": 22, "arg2": "b"}
     mock_smart_open.assert_called_once_with("gs://bucket/tasks.json", "r")
+
+
+def test_get_task_arguments_explicit_empty_args_overrides_env(
+    mock_env_path, monkeypatch
+):
+    class DefaultArgs(BaseModel):
+        arg1: int = 42
+        arg2: str = "default"
+
+    monkeypatch.delenv("BATCH_TASK_INDEX", raising=False)
+    result = get_task_arguments(DefaultArgs, args=[])
+    assert result.arg1 == 42
+    assert result.arg2 == "default"
+
+
+def test_get_batch_indexed_task_missing_index(monkeypatch):
+    from gbatchkit.inputs import get_batch_indexed_task
+
+    monkeypatch.delenv("BATCH_TASK_INDEX", raising=False)
+    with pytest.raises(
+        ValueError, match="BATCH_TASK_INDEX environment variable is not set"
+    ):
+        get_batch_indexed_task("gs://bucket/tasks.json")
+
+
+def test_get_batch_indexed_task_non_integer_index(monkeypatch):
+    from gbatchkit.inputs import get_batch_indexed_task
+
+    monkeypatch.setenv("BATCH_TASK_INDEX", "abc")
+    with pytest.raises(ValueError, match="BATCH_TASK_INDEX must be an integer"):
+        get_batch_indexed_task("gs://bucket/tasks.json")
+
+
+@pytest.mark.parametrize("bad_index", ["-1", "2", "99"])
+def test_get_batch_indexed_task_out_of_range(mock_env_path, monkeypatch, bad_index):
+    from gbatchkit.inputs import get_batch_indexed_task
+
+    monkeypatch.setenv("BATCH_TASK_INDEX", bad_index)
+    tasks_path = os.environ["GBATCHKIT_ARGS_PATH"]
+    with pytest.raises(ValueError, match="out of range"):
+        get_batch_indexed_task(tasks_path)
