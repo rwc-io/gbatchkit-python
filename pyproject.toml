@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gbatchkit"
-version = "1.0-alpha12"
+version = "1.0.0rc1"
 description = "Toolkit for running Google Cloud Batch jobs"
 readme = "README.md"
 authors = [{ name = "David Haley", email = "dchaley@gmail.com" }]
@@ -19,23 +19,28 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 4 - Beta",
 ]
 keywords = ["batch", "cloud", "google", "platform", "gcp"]
-dynamic = ["dependencies"]
 requires-python = ">=3.10, <3.16"
+dependencies = [
+    "google-auth>=2.0",
+    "google-cloud-batch>=0.17",
+    "google-cloud-storage>=2.0",
+    "pydantic>=2.0",
+    "smart_open[gcs]>=7.0",
+]
 
 [tool.setuptools]
 # Let auto-discovery do its thing with src-layout.
 
-[tool.setuptools.dynamic]
-dependencies = {file = "requirements.txt"}
-
 [project.optional-dependencies]
-dev = ["black", "build", "bumpver", "callee", "cryptography", "isort", "pip-tools", "pytest", "twine"]
+dev = ["black", "build", "bumpver", "cryptography", "isort", "pip-tools", "pytest", "twine"]
 
 [project.urls]
-Homepage = "https://github.com/redwoodconsulting-io/gbatchkit-python"
+Homepage = "https://github.com/rwc-io/gbatchkit-python"
+Repository = "https://github.com/rwc-io/gbatchkit-python"
+Issues = "https://github.com/rwc-io/gbatchkit-python/issues"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
